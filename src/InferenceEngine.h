@@ -64,21 +64,14 @@ public:
     InferenceEngine(const InferenceEngine&) = delete;
     InferenceEngine& operator=(const InferenceEngine&) = delete;
 
-    /** Resolve models root, load manifest, optionally load default head. */
     bool initialize(const std::filesystem::path& preferredModelsDir = {});
 
     void resetState();
 
-    /**
-     * Process mono float frame in-place length = active frame size (default 512).
-     * If no ready session, leaves buffer unchanged (or zeros if forceSilence).
-     */
     void processFrame(float* monoFrame, int numSamples, bool forceSilenceOnMiss = false);
 
-    /** Request seamless head switch (non-blocking). Returns false if id unknown. */
     bool requestHeadSwitch(const std::string& headId);
 
-    /** Synchronous load (used at init / tests). */
     bool loadHeadSync(const std::string& headId);
 
     std::string activeHeadId() const;
@@ -96,7 +89,7 @@ public:
 
 private:
     bool loadManifest(const std::filesystem::path& manifestPath);
-    std::shared_ptr<HeadRuntime> createRuntime(const HeadDescriptor& desc) const;
+    std::shared_ptr<HeadRuntime> createRuntime(const HeadDescriptor& desc);
     const HeadDescriptor* findHead(const std::string& headId) const;
 
     void loaderLoop();

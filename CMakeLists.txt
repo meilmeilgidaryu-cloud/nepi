@@ -95,7 +95,6 @@ juce_add_plugin(nepi
     VST3_CATEGORIES Instrument Synth
 )
 
-# Generates JuceHeader.h on the include path for this target (required for #include <JuceHeader.h>)
 juce_generate_juce_header(nepi)
 
 target_sources(nepi PRIVATE
@@ -105,6 +104,8 @@ target_sources(nepi PRIVATE
     src/PluginEditor.h
     src/PianoSSMEngine.cpp
     src/PianoSSMEngine.h
+    src/InferenceEngine.cpp
+    src/InferenceEngine.h
 )
 
 target_compile_definitions(nepi
@@ -148,6 +149,8 @@ if(NEPI_BUILD_SMOKE_TEST)
         src/smoke_test.cpp
         src/PianoSSMEngine.cpp
         src/PianoSSMEngine.h
+        src/InferenceEngine.cpp
+        src/InferenceEngine.h
     )
     target_include_directories(PianoSSM_SmokeTest PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_VERSION="${NEPI_VERSION}")

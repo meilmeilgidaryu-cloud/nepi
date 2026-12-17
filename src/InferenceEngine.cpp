@@ -1,6 +1,8 @@
 #include "InferenceEngine.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -34,7 +36,6 @@ fs::path executableDirectory()
 #endif
 }
 
-/** Minimal JSON string field extractor (no external dependency). */
 std::string jsonStringField(const std::string& json, const std::string& key)
 {
     const std::string pattern = "\"" + key + "\"";
@@ -245,7 +246,6 @@ bool InferenceEngine::initialize(const fs::path& preferredModelsDir)
     if (! loaderThread_.joinable())
         loaderThread_ = std::thread([this] { loaderLoop(); });
 
-    // Prefer default; fall back to first head. Placeholder ONNX may fail — still OK for CI.
     if (! loadHeadSync(defaultHeadId_))
     {
         if (! heads_.empty())
@@ -265,7 +265,7 @@ const HeadDescriptor* InferenceEngine::findHead(const std::string& headId) const
     return nullptr;
 }
 
-std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor& desc) const
+std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor& desc)
 {
     auto rt = std::make_shared<HeadRuntime>();
     rt->headId = desc.id;
@@ -287,7 +287,6 @@ std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
     try
     {
-        // Wide path for Windows ORT API
   #if defined(_WIN32)
         const std::wstring wpath = rt->modelPath.wstring();
         rt->session = std::make_unique<Ort::Session>(*env_, wpath.c_str(), sessionOptions_);
@@ -319,7 +318,6 @@ std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor
     }
     catch (const Ort::Exception& ex)
     {
-        // Placeholder / non-ONNX files are expected in stage-1/2 CI
         setError(std::string("ORT session failed for ") + desc.file + ": " + ex.what());
         rt->session.reset();
         rt->ready = false;
@@ -350,8 +348,6 @@ bool InferenceEngine::loadHeadSync(const std::string& headId)
     auto rt = createRuntime(*desc);
     active_.store(rt, std::memory_order_release);
     loading_.store(false, std::memory_order_release);
-
-    // Success if runtime object exists (ready may be false for placeholders)
     return rt != nullptr;
 }
 
@@ -388,18 +384,13 @@ void InferenceEngine::loaderLoop()
         if (! toLoad.empty())
         {
             const auto current = active_.load(std::memory_order_acquire);
-            if (current && current->headId == toLoad)
-            {
-                // already active
-            }
-            else
+            if (! (current && current->headId == toLoad))
             {
                 loading_.store(true, std::memory_order_release);
                 const HeadDescriptor* desc = findHead(toLoad);
                 if (desc != nullptr)
                 {
                     auto rt = createRuntime(*desc);
-                    // Atomic pointer swap — audio thread keeps previous head until swap
                     active_.store(rt, std::memory_order_release);
                 }
                 loading_.store(false, std::memory_order_release);
@@ -451,9 +442,8 @@ void InferenceEngine::processFrame(float* monoFrame, int numSamples, bool forceS
         Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
         std::vector<Ort::Value> inputs;
-        inputs.reserve(2);
+        inputs.reserve(rt->inputNames.size() > 0 ? rt->inputNames.size() : 2);
 
-        // Map by known names when possible; otherwise order: audio then state
         auto makeAudio = [&]()
         {
             return Ort::Value::CreateTensor<float>(
@@ -475,10 +465,9 @@ void InferenceEngine::processFrame(float* monoFrame, int numSamples, bool forceS
 
         if (rt->inputNames.size() >= 2)
         {
-            // Prefer name heuristics
             for (const char* name : rt->inputNames)
             {
-                const std::string s(name ? name : "");
+                const std::string s(name != nullptr ? name : "");
                 if (s.find("state") != std::string::npos)
                     inputs.push_back(makeState());
                 else
@@ -493,7 +482,6 @@ void InferenceEngine::processFrame(float* monoFrame, int numSamples, bool forceS
         }
         else
         {
-            // No IO info — passthrough
             return;
         }
 
