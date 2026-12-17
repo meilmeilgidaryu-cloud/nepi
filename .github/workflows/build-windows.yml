@@ -39,8 +39,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path models | Out-Null
           New-Item -ItemType Directory -Force -Path deps | Out-Null
 
+          # Placeholder Multi-Head weights (real ONNX weights land in later stages).
+          # Do not overwrite models_manifest.json from the repo.
           $years = @("2004","2006","2008","2009","2011","2013","2014","2015","2017","2018")
-          $manifest = @()
           foreach ($y in $years) {
             $name = "PianoSSM_XL_MH_${y}_44100.onnx"
             $path = Join-Path models $name
@@ -49,17 +50,21 @@ jobs:
               [System.IO.File]::WriteAllBytes($path, $bytes)
               Write-Host "Created placeholder weight: $path"
             }
-            $manifest += [PSCustomObject]@{ year = $y; file = $name; path = $path }
           }
-          $manifest | ConvertTo-Json | Set-Content -Path models/heads_manifest.json -Encoding UTF8
-          Write-Host "Weight manifest written: models/heads_manifest.json"
+
+          if (-not (Test-Path "models/models_manifest.json")) {
+            Write-Warning "models/models_manifest.json missing — InferenceEngine will use built-in year list"
+          } else {
+            Write-Host "Found models/models_manifest.json"
+          }
 
           $ortUrl = "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip"
           $ortZip = "deps/onnxruntime-win-x64-$env:ORT_VERSION.zip"
           if (-not (Test-Path $ortZip)) {
-            Write-Host "Downloading ONNX Runtime $env:ORT_VERSION for packaging..."
+            Write-Host "Downloading ONNX Runtime $env:ORT_VERSION ..."
             Invoke-WebRequest -Uri $ortUrl -OutFile $ortZip -UseBasicParsing
           }
+
           $ortExtract = "deps/onnxruntime-win-x64-$env:ORT_VERSION"
           if (-not (Test-Path "$ortExtract/include/onnxruntime_cxx_api.h")) {
             Expand-Archive -Path $ortZip -DestinationPath deps -Force
@@ -67,9 +72,12 @@ jobs:
           if (-not (Test-Path "$ortExtract/include/onnxruntime_cxx_api.h")) {
             throw "ONNX Runtime extract failed: $ortExtract"
           }
-          Write-Host "ONNX Runtime staged under $ortExtract"
-          Get-ChildItem -Recurse models, deps | Select-Object FullName, Length | Format-Table -AutoSize
 
+          Write-Host "ONNX Runtime staged under $ortExtract"
+          Get-ChildItem models | Select-Object Name, Length | Format-Table -AutoSize
+
+      # MSVC cl/link/lib on PATH for whatever VS version windows-latest ships
+      # (2022, 2025, …). No Visual Studio generator hardcoding.
       - name: Setup MSVC developer command environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -80,33 +88,21 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           choco install ninja -y --no-progress
-          ninja --version
-          cmake --version
-          where.exe cl
-          where.exe link
+          Write-Host "ninja: $(ninja --version)"
+          Write-Host "cmake: $(cmake --version | Select-Object -First 1)"
+          Write-Host "cl:    $(where.exe cl)"
+          Write-Host "link:  $(where.exe link)"
 
-      - name: Probe Visual Studio / toolchains (diagnostics)
-        shell: pwsh
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          if (Test-Path $vswhere) {
-            Write-Host "=== vswhere -all ==="
-            & $vswhere -all -products * -format json | Write-Host
-            Write-Host "=== vswhere latest installationPath ==="
-            & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          } else {
-            Write-Host "vswhere not found"
-          }
-          Write-Host "=== cmake generators (head) ==="
-          cmake --help | Select-String -Pattern "Visual Studio|Ninja|\*"
-
-      - name: Configure CMake (Ninja + MSVC)
+      - name: Configure CMake (Ninja, single-config Release)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $ortRoot = (Resolve-Path "deps/onnxruntime-win-x64-$env:ORT_VERSION").Path
           Write-Host "ONNXRUNTIME_ROOT=$ortRoot"
+          Write-Host "CMAKE_BUILD_TYPE=$env:CONFIG"
 
+          # Single-config Ninja generator — CMAKE_BUILD_TYPE selects Release.
+          # Do NOT use -G "Visual Studio …" (version changes on windows-latest).
           cmake -S . -B $env:BUILD_DIR `
             -G Ninja `
             -DCMAKE_BUILD_TYPE=$env:CONFIG `
@@ -121,7 +117,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cmake --build $env:BUILD_DIR --config $env:CONFIG --parallel
+          # Ninja is single-config; --config is ignored but harmless if present.
+          cmake --build $env:BUILD_DIR --parallel
 
       - name: Locate build products
         id: artifacts
@@ -148,7 +145,7 @@ jobs:
           Write-Host "SmokeTest : $smoke"
           Write-Host "VST3 dir  : $($vst3dir.FullName)"
 
-          if (-not $standalone) { Write-Warning "Standalone exe not found yet (check target names)" }
+          if (-not $standalone) { Write-Warning "Standalone exe not found (check JUCE target names)" }
           if (-not $smoke)      { throw "PianoSSM_SmokeTest.exe not found" }
 
           echo "standalone=$standalone" >> $env:GITHUB_OUTPUT
@@ -161,11 +158,7 @@ jobs:
           }
 
           $dist = "dist"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          New-Item -ItemType Directory -Force -Path "$dist/bin" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$dist/vst3" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$dist/models" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$dist/runtime" | Out-Null
+          New-Item -ItemType Directory -Force -Path $dist, "$dist/bin", "$dist/vst3", "$dist/models", "$dist/runtime" | Out-Null
 
           if ($standalone) { Copy-Item $standalone "$dist/bin/nepi.exe" -Force }
           if ($smoke)      { Copy-Item $smoke "$dist/bin/PianoSSM_SmokeTest.exe" -Force }
@@ -222,7 +215,7 @@ jobs:
           Write-Host "Validating: $vst3"
           & $exe.FullName validate --strictness-level 5 --output-dir pluginval-out $vst3
           if ($LASTEXITCODE -ne 0) {
-            Write-Warning "pluginval returned $LASTEXITCODE (Stage 1 skeleton may not fully pass; logs above)"
+            Write-Warning "pluginval returned $LASTEXITCODE (non-fatal while models are placeholders)"
           } else {
             Write-Host "pluginval passed."
           }
@@ -232,16 +225,18 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           winget install -e --id JRSoftware.InnoSetup --accept-package-agreements --accept-source-agreements --disable-interactivity
+
           $candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
           )
           $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) {
-            $iscc = Get-ChildItem -Path "${env:ProgramFiles(x86)}","$env:ProgramFiles" -Recurse -Filter ISCC.exe -ErrorAction SilentlyContinue |
+            $iscc = Get-ChildItem -Path "${env:ProgramFiles(x86)}", "$env:ProgramFiles" -Recurse -Filter ISCC.exe -ErrorAction SilentlyContinue |
                     Select-Object -First 1 -ExpandProperty FullName
           }
           if (-not $iscc) { throw "ISCC.exe not found after Inno Setup install" }
+
           Write-Host "ISCC: $iscc"
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
 
@@ -265,6 +260,7 @@ jobs:
 
           $setup = Get-ChildItem installer/Output -Filter "*.exe" | Select-Object -First 1
           if (-not $setup) { throw "Installer exe not produced" }
+
           Write-Host "Installer: $($setup.FullName)"
           echo "SETUP_PATH=$($setup.FullName)" >> $env:GITHUB_ENV
 
