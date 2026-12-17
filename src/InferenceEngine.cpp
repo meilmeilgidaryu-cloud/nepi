@@ -125,11 +125,9 @@ std::vector<std::string> splitHeadObjects(const std::string& json)
 
 InferenceEngine::InferenceEngine()
 {
-#if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
-    env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "nepi-InferenceEngine");
-    sessionOptions_.SetIntraOpNumThreads(1);
-    sessionOptions_.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
-#endif
+    // Intentionally do NOT construct Ort::Env here.
+    // juce_vst3_helper loads the plugin during moduleinfo generation; creating ORT
+    // in the AudioProcessor ctor caused API-version clashes / access violations.
     active_.store(std::shared_ptr<HeadRuntime>{}, std::memory_order_release);
 }
 
@@ -138,6 +136,19 @@ InferenceEngine::~InferenceEngine()
     stopLoader_.store(true, std::memory_order_release);
     if (loaderThread_.joinable())
         loaderThread_.join();
+}
+
+void InferenceEngine::ensureOrtEnv()
+{
+#if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
+    if (env_)
+        return;
+
+    env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "nepi-InferenceEngine");
+    sessionOptions_ = std::make_unique<Ort::SessionOptions>();
+    sessionOptions_->SetIntraOpNumThreads(1);
+    sessionOptions_->SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
+#endif
 }
 
 std::vector<fs::path> InferenceEngine::candidateModelRoots(const fs::path& preferred)
@@ -219,6 +230,11 @@ bool InferenceEngine::loadManifest(const fs::path& manifestPath)
 
 bool InferenceEngine::initialize(const fs::path& preferredModelsDir)
 {
+    if (initialized_)
+        return true;
+
+    ensureOrtEnv();
+
     const auto roots = candidateModelRoots(preferredModelsDir);
     fs::path foundManifest;
     for (const auto& root : roots)
@@ -252,6 +268,7 @@ bool InferenceEngine::initialize(const fs::path& preferredModelsDir)
             loadHeadSync(heads_.front().id);
     }
 
+    initialized_ = true;
     return true;
 }
 
@@ -267,6 +284,8 @@ const HeadDescriptor* InferenceEngine::findHead(const std::string& headId) const
 
 std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor& desc)
 {
+    ensureOrtEnv();
+
     auto rt = std::make_shared<HeadRuntime>();
     rt->headId = desc.id;
     rt->year = desc.year;
@@ -287,11 +306,17 @@ std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
     try
     {
+        if (! env_ || ! sessionOptions_)
+        {
+            setError("ORT env not ready");
+            return rt;
+        }
+
   #if defined(_WIN32)
         const std::wstring wpath = rt->modelPath.wstring();
-        rt->session = std::make_unique<Ort::Session>(*env_, wpath.c_str(), sessionOptions_);
+        rt->session = std::make_unique<Ort::Session>(*env_, wpath.c_str(), *sessionOptions_);
   #else
-        rt->session = std::make_unique<Ort::Session>(*env_, rt->modelPath.string().c_str(), sessionOptions_);
+        rt->session = std::make_unique<Ort::Session>(*env_, rt->modelPath.string().c_str(), *sessionOptions_);
   #endif
 
         const size_t inCount = rt->session->GetInputCount();

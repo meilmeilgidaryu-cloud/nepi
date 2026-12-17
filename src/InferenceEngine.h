@@ -13,7 +13,6 @@
   #include <onnxruntime_cxx_api.h>
 #endif
 
-/** One loaded Multi-Head session + persistent SSM state buffers. */
 struct HeadRuntime
 {
     std::string headId;
@@ -49,12 +48,6 @@ struct HeadDescriptor
     std::string sha256;
 };
 
-/**
- * Real-time Piano-SSM XL inference core.
- * - Finds models_manifest.json under ProgramData / exe-relative paths
- * - Keeps SSM hidden state across frames
- * - Switches Multi-Head years via background load + atomic shared_ptr swap
- */
 class InferenceEngine
 {
 public:
@@ -91,13 +84,14 @@ private:
     bool loadManifest(const std::filesystem::path& manifestPath);
     std::shared_ptr<HeadRuntime> createRuntime(const HeadDescriptor& desc);
     const HeadDescriptor* findHead(const std::string& headId) const;
+    void ensureOrtEnv();
 
     void loaderLoop();
     void setError(const std::string& msg) const;
 
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
     std::unique_ptr<Ort::Env> env_;
-    Ort::SessionOptions sessionOptions_;
+    std::unique_ptr<Ort::SessionOptions> sessionOptions_;
     Ort::AllocatorWithDefaultOptions allocator_;
 #endif
 
@@ -106,6 +100,7 @@ private:
     std::string defaultHeadId_ { "2018" };
     int sampleRate_ = 44100;
     int frameSize_ = 512;
+    bool initialized_ = false;
 
     std::atomic<std::shared_ptr<HeadRuntime>> active_;
     std::atomic<bool> loading_ { false };
