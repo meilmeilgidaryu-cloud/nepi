@@ -1,7 +1,9 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstring>
 
 namespace
 {
@@ -47,7 +49,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NepiAudioProcessor::createPa
         juce::ParameterID { "head", 1 },
         "Multi-Head Year",
         headIds,
-        9)); // default 2018
+        9));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "inputGain", 1 },
@@ -126,9 +128,10 @@ void NepiAudioProcessor::applyHeadFromParameter()
 {
     if (auto* p = apvts.getParameter ("head"))
     {
-        const int idx = static_cast<int> (p->convertFrom0to1 (p->getValue()) + 0.5f);
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p))
         {
+            const int idx = juce::jlimit (0, choice->choices.size() - 1,
+                                         static_cast<int> (choice->getIndex()));
             const auto id = choice->choices[idx];
             if (id.isNotEmpty() && id != lastHeadId)
             {
@@ -154,12 +157,8 @@ void NepiAudioProcessor::workerLoop()
             resp = req;
 
             if (inference.isReady())
-            {
                 inference.processFrame (resp.samples.data(), resp.valid, false);
-            }
-            // else keep input as mild passthrough content already in resp
 
-            // Drop oldest response if full to avoid blocking audio thread forever
             if (! responseRing.push (resp))
             {
                 AudioFrame discard;
@@ -196,8 +195,12 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         return;
     }
 
-    // Build mono from output bus (synth: silence in, generate/process)
-    // For synth we synthesize/process into monoScratch from zeros + MIDI later.
+    if (static_cast<int> (monoScratch.size()) < numSamples)
+    {
+        monoScratch.assign (static_cast<size_t> (numSamples), 0.0f);
+        dryScratch.assign (static_cast<size_t> (numSamples), 0.0f);
+    }
+
     for (int i = 0; i < numSamples; ++i)
     {
         float m = 0.0f;
@@ -205,13 +208,12 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         {
             for (int c = 0; c < getTotalNumInputChannels(); ++c)
                 m += buffer.getSample (c, i);
-            m /= static_cast<float> (getTotalNumInputChannels());
+            m /= static_cast<float> (juce::jmax (1, getTotalNumInputChannels()));
         }
         monoScratch[static_cast<size_t> (i)] = m * gainLin;
         dryScratch[static_cast<size_t> (i)] = monoScratch[static_cast<size_t> (i)];
     }
 
-    // Gather into 512-sample frames → request ring; pull responses when available
     std::vector<float> wet (static_cast<size_t> (numSamples), 0.0f);
     int outPos = 0;
 
@@ -223,16 +225,11 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         {
             AudioFrame frame;
             frame.valid = kFrameSize;
-            std::memcpy (frame.samples.data(), fifoGather.data(), sizeof (float) * kFrameSize);
+            std::memcpy (frame.samples.data(), fifoGather.data(), sizeof (float) * static_cast<size_t> (kFrameSize));
             fifoWritePos = 0;
-
-            if (! requestRing.push (frame))
-            {
-                // Ring full: drop frame to avoid blocking (prevent XRun)
-            }
+            (void) requestRing.push (frame);
         }
 
-        // Non-blocking consume of finished frames for continuous output
         AudioFrame resp;
         if (responseRing.pop (resp))
         {
@@ -242,7 +239,6 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         }
     }
 
-    // If no wet yet (warmup), use dry to avoid dropouts
     for (int i = 0; i < numSamples; ++i)
     {
         const float d = dryScratch[static_cast<size_t> (i)];
