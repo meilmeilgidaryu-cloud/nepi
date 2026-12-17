@@ -40,7 +40,6 @@ set(JUCE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(JUCE_BUILD_EXTRAS   OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(juce)
 
-# Pin to 1.17.1: windows-latest / juce_vst3_helper may already load this version into the process.
 set(ONNXRUNTIME_VERSION "1.17.1" CACHE STRING "ONNX Runtime version")
 set(ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime root (optional)")
 
@@ -75,6 +74,17 @@ if(ONNXRUNTIME_ROOT AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.
         if(EXISTS "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
             set(ONNXRUNTIME_DLL "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
         endif()
+
+        # Fail configure if headers are not the pinned API generation
+        file(READ "${ONNXRUNTIME_INCLUDE_DIR}/onnxruntime_c_api.h" _ORT_C_API_H)
+        string(REGEX MATCH "#define[ \t]+ORT_API_VERSION[ \t]+([0-9]+)" _ort_ver_match "${_ORT_C_API_H}")
+        if(CMAKE_MATCH_1)
+            message(STATUS "ORT_API_VERSION in headers: ${CMAKE_MATCH_1}")
+            if(NOT CMAKE_MATCH_1 STREQUAL "17")
+                message(WARNING "Expected ORT_API_VERSION 17 for ORT 1.17.x, got ${CMAKE_MATCH_1}")
+            endif()
+        endif()
+
         message(STATUS "ONNX Runtime: ${ONNXRUNTIME_ROOT}")
         message(STATUS "ONNX Runtime lib: ${ONNXRUNTIME_LIB}")
         message(STATUS "ONNX Runtime dll: ${ONNXRUNTIME_DLL}")
@@ -93,6 +103,25 @@ function(nepi_copy_ort_dll target_name)
             COMMENT "Copy onnxruntime.dll beside ${target_name}"
         )
     endif()
+endfunction()
+
+function(nepi_apply_ort target_name)
+    if(NOT NEPI_HAS_ONNXRUNTIME)
+        target_compile_definitions(${target_name} PRIVATE NEPI_HAS_ONNXRUNTIME=0)
+        return()
+    endif()
+
+    target_include_directories(${target_name} BEFORE PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
+    target_link_libraries(${target_name} PRIVATE "${ONNXRUNTIME_LIB}")
+    target_compile_definitions(${target_name} PRIVATE NEPI_HAS_ONNXRUNTIME=1)
+
+    if(MSVC)
+        # Do not load onnxruntime.dll at process start (moduleinfo / juce_vst3_helper).
+        target_link_options(${target_name} PRIVATE "/DELAYLOAD:onnxruntime.dll")
+        target_link_libraries(${target_name} PRIVATE delayimp)
+    endif()
+
+    nepi_copy_ort_dll(${target_name})
 endfunction()
 
 juce_add_plugin(nepi
@@ -147,17 +176,22 @@ target_link_libraries(nepi
         juce::juce_recommended_warning_flags
 )
 
-if(NEPI_HAS_ONNXRUNTIME)
-    target_include_directories(nepi PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
-    target_link_libraries(nepi PRIVATE "${ONNXRUNTIME_LIB}")
-    target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=1)
-else()
-    target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=0)
+nepi_apply_ort(nepi)
+# Format targets inherit objects from nepi; still need delay-load on the final DLL/EXE.
+if(TARGET nepi_Standalone)
+    if(MSVC AND NEPI_HAS_ONNXRUNTIME)
+        target_link_options(nepi_Standalone PRIVATE "/DELAYLOAD:onnxruntime.dll")
+        target_link_libraries(nepi_Standalone PRIVATE delayimp)
+    endif()
+    nepi_copy_ort_dll(nepi_Standalone)
 endif()
-
-nepi_copy_ort_dll(nepi_Standalone)
-nepi_copy_ort_dll(nepi_VST3)
-nepi_copy_ort_dll(nepi)
+if(TARGET nepi_VST3)
+    if(MSVC AND NEPI_HAS_ONNXRUNTIME)
+        target_link_options(nepi_VST3 PRIVATE "/DELAYLOAD:onnxruntime.dll")
+        target_link_libraries(nepi_VST3 PRIVATE delayimp)
+    endif()
+    nepi_copy_ort_dll(nepi_VST3)
+endif()
 
 if(NEPI_BUILD_SMOKE_TEST)
     add_executable(PianoSSM_SmokeTest
@@ -169,15 +203,7 @@ if(NEPI_BUILD_SMOKE_TEST)
     )
     target_include_directories(PianoSSM_SmokeTest PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_VERSION="${NEPI_VERSION}")
-
-    if(NEPI_HAS_ONNXRUNTIME)
-        target_include_directories(PianoSSM_SmokeTest PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
-        target_link_libraries(PianoSSM_SmokeTest PRIVATE "${ONNXRUNTIME_LIB}")
-        target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_HAS_ONNXRUNTIME=1)
-        nepi_copy_ort_dll(PianoSSM_SmokeTest)
-    else()
-        target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_HAS_ONNXRUNTIME=0)
-    endif()
+    nepi_apply_ort(PianoSSM_SmokeTest)
 
     set_target_properties(PianoSSM_SmokeTest PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/smoke"
