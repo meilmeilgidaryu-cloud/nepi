@@ -40,7 +40,8 @@ set(JUCE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(JUCE_BUILD_EXTRAS   OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(juce)
 
-set(ONNXRUNTIME_VERSION "1.20.1" CACHE STRING "ONNX Runtime version")
+# Pin to 1.17.1: windows-latest / juce_vst3_helper may already load this version into the process.
+set(ONNXRUNTIME_VERSION "1.17.1" CACHE STRING "ONNX Runtime version")
 set(ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime root (optional)")
 
 if(WIN32 AND NEPI_DOWNLOAD_ONNXRUNTIME AND ONNXRUNTIME_ROOT STREQUAL "")
@@ -83,7 +84,6 @@ if(NOT NEPI_HAS_ONNXRUNTIME)
     message(WARNING "ONNX Runtime not found — building without ORT link")
 endif()
 
-# Helper: copy matching ORT DLL next to a target binary (avoids loading system 1.17.x)
 function(nepi_copy_ort_dll target_name)
     if(NEPI_HAS_ONNXRUNTIME AND ONNXRUNTIME_DLL AND TARGET ${target_name})
         add_custom_command(TARGET ${target_name} POST_BUILD
@@ -138,7 +138,6 @@ target_compile_definitions(nepi
 
 target_include_directories(nepi PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
-# LTO disabled: ORT + /GL has caused linker access violations on windows-latest
 target_link_libraries(nepi
     PRIVATE
         juce::juce_audio_utils
@@ -156,7 +155,6 @@ else()
     target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=0)
 endif()
 
-# Copy DLL next to each shipped binary format (Standalone / VST3)
 nepi_copy_ort_dll(nepi_Standalone)
 nepi_copy_ort_dll(nepi_VST3)
 nepi_copy_ort_dll(nepi)

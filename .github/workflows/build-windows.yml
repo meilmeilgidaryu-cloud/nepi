@@ -9,7 +9,8 @@ permissions:
   contents: write
 
 env:
-  ORT_VERSION: "1.20.1"
+  # Match headers/libs to the ORT version often already present on windows-latest processes
+  ORT_VERSION: "1.17.1"
 
 jobs:
   build:
@@ -56,7 +57,6 @@ jobs:
           $ortZip = "deps/onnxruntime-win-x64-$ortVersion.zip"
           $ortExtract = "deps/onnxruntime-win-x64-$ortVersion"
 
-          # Always re-download/extract to avoid stale wrong-version cache
           if (Test-Path $ortExtract) { Remove-Item $ortExtract -Recurse -Force }
           if (Test-Path $ortZip) { Remove-Item $ortZip -Force }
 
@@ -68,15 +68,15 @@ jobs:
             throw "ONNX Runtime extract failed"
           }
           if (-not (Test-Path "$ortExtract/lib/onnxruntime.dll")) {
-            throw "onnxruntime.dll missing in $ortExtract/lib"
+            throw "onnxruntime.dll missing"
           }
 
-          # Confirm header API mentions and DLL file version if available
-          Select-String -Path "$ortExtract/include/onnxruntime_c_api.h" -Pattern "ORT_API_VERSION" | Select-Object -First 5
-          Get-Item "$ortExtract/lib/onnxruntime.dll" | Format-List FullName, Length, LastWriteTime
+          Select-String -Path "$ortExtract/include/onnxruntime_c_api.h" -Pattern "ORT_API_VERSION" | Select-Object -First 8
+          Get-Item "$ortExtract/lib/onnxruntime.dll" | Format-List FullName, Length
 
-          Write-Host "ONNX Runtime ready: $ortExtract"
-          echo "ORT_ROOT=$((Resolve-Path $ortExtract).Path)" >> $env:GITHUB_ENV
+          $ortRoot = (Resolve-Path $ortExtract).Path
+          echo "ORT_ROOT=$ortRoot" >> $env:GITHUB_ENV
+          Write-Host "ONNX Runtime ready: $ortRoot"
 
       - name: Setup MSVC developer command environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -90,7 +90,6 @@ jobs:
           choco install ninja -y --no-progress
           ninja --version
           cmake --version
-          where.exe cl
 
       - name: Configure CMake (Ninja, Release)
         shell: pwsh
@@ -98,14 +97,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           $ortRoot = $env:ORT_ROOT
           if (-not $ortRoot) {
-            $ortVersion = "${{ env.ORT_VERSION }}"
-            $ortRoot = (Resolve-Path "deps/onnxruntime-win-x64-$ortVersion").Path
+            $ortRoot = (Resolve-Path "deps/onnxruntime-win-x64-${{ env.ORT_VERSION }}").Path
           }
-          Write-Host "ONNXRUNTIME_ROOT=$ortRoot"
-
-          # Prefer our ORT DLL over any system 1.17.x on the runner
           $env:PATH = "$ortRoot\lib;$env:PATH"
           echo "PATH=$env:PATH" >> $env:GITHUB_ENV
+          Write-Host "ONNXRUNTIME_ROOT=$ortRoot"
 
           cmake -S . -B build `
             -G Ninja `
@@ -121,10 +117,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $ortRoot = $env:ORT_ROOT
-          if ($ortRoot) { $env:PATH = "$ortRoot\lib;$env:PATH" }
-          # Avoid /GL-related flaky AV on some runners; single-job link is fine
-          cmake --build build --parallel 4
+          if ($env:ORT_ROOT) { $env:PATH = "$env:ORT_ROOT\lib;$env:PATH" }
+          cmake --build build --parallel 2
 
       - name: Locate build products
         id: artifacts
@@ -163,18 +157,9 @@ jobs:
           if ($standalone) { Copy-Item $standalone "$dist/bin/nepi.exe" -Force }
           Copy-Item $smoke "$dist/bin/PianoSSM_SmokeTest.exe" -Force
 
-          $ortDll = $null
           if ($env:ORT_ROOT -and (Test-Path "$env:ORT_ROOT\lib\onnxruntime.dll")) {
-            $ortDll = Get-Item "$env:ORT_ROOT\lib\onnxruntime.dll"
-          } else {
-            $ortDll = Get-ChildItem -Path deps -Recurse -Filter "onnxruntime.dll" -ErrorAction SilentlyContinue |
-                      Where-Object { $_.FullName -match "1\.20" } |
-                      Select-Object -First 1
-          }
-          if ($ortDll) {
-            Copy-Item $ortDll.FullName "$dist/bin/onnxruntime.dll" -Force
-            Copy-Item $ortDll.FullName "$dist/runtime/onnxruntime.dll" -Force
-            Write-Host "Packaged ORT DLL: $($ortDll.FullName)"
+            Copy-Item "$env:ORT_ROOT\lib\onnxruntime.dll" "$dist/bin/onnxruntime.dll" -Force
+            Copy-Item "$env:ORT_ROOT\lib\onnxruntime.dll" "$dist/runtime/onnxruntime.dll" -Force
           }
           if ($vst3dir) { Copy-Item $vst3dir.FullName "$dist/vst3/nepi.vst3" -Recurse -Force }
           Copy-Item models\* "$dist/models" -Recurse -Force -ErrorAction SilentlyContinue
@@ -185,8 +170,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $smoke = "${{ steps.artifacts.outputs.smoke }}"
           $modelsDir = (Resolve-Path models).Path
-          $ortRoot = $env:ORT_ROOT
-          if ($ortRoot) { $env:PATH = "$ortRoot\lib;$env:PATH" }
+          if ($env:ORT_ROOT) { $env:PATH = "$env:ORT_ROOT\lib;$env:PATH" }
           & $smoke --sample-rate 44100 --models-dir $modelsDir --heads all
           if ($LASTEXITCODE -ne 0) { throw "SmokeTest failed: $LASTEXITCODE" }
           Write-Host "SmokeTest passed"
@@ -200,8 +184,7 @@ jobs:
             Write-Warning "Skip pluginval: no VST3"
             exit 0
           }
-          $ortRoot = $env:ORT_ROOT
-          if ($ortRoot) { $env:PATH = "$ortRoot\lib;$env:PATH" }
+          if ($env:ORT_ROOT) { $env:PATH = "$env:ORT_ROOT\lib;$env:PATH" }
           Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip" -OutFile pluginval_Windows.zip -UseBasicParsing
           Expand-Archive pluginval_Windows.zip -DestinationPath pluginval -Force
           $exe = Get-ChildItem pluginval -Recurse -Filter pluginval.exe | Select-Object -First 1
@@ -228,7 +211,6 @@ jobs:
           }
           if (-not $iscc) { throw "ISCC.exe not found" }
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
-          Write-Host "ISCC: $iscc"
 
       - name: Build installer
         shell: pwsh
