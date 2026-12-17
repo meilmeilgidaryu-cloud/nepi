@@ -1,0 +1,132 @@
+{
+  "format_version": 1,
+  "model_family": "Piano-SSM XL Multi-Head",
+  "sample_rate": 44100,
+  "frame_size": 512,
+  "channels": 2,
+  "default_head_id": "2018",
+  "io": {
+    "input_audio": {
+      "name": "audio_in",
+      "dtype": "float32",
+      "shape": [1, 512]
+    },
+    "input_state": {
+      "name": "state_in",
+      "dtype": "float32",
+      "shape": [1, 256]
+    },
+    "output_audio": {
+      "name": "audio_out",
+      "dtype": "float32",
+      "shape": [1, 512]
+    },
+    "output_state": {
+      "name": "state_out",
+      "dtype": "float32",
+      "shape": [1, 256]
+    }
+  },
+  "heads": [
+    {
+      "id": "2004",
+      "year": 2004,
+      "label": "2004",
+      "file": "PianoSSM_XL_MH_2004_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "id": "2006",
+      "year": 2006,
+      "label": "2006",
+      "file": "PianoSSM_XL_MH_2006_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002"
+    },
+    {
+      "id": "2008",
+      "year": 2008,
+      "label": "2008",
+      "file": "PianoSSM_XL_MH_2008_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000003"
+    },
+    {
+      "id": "2009",
+      "year": 2009,
+      "label": "2009",
+      "file": "PianoSSM_XL_MH_2009_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000004"
+    },
+    {
+      "id": "2011",
+      "year": 2011,
+      "label": "2011",
+      "file": "PianoSSM_XL_MH_2011_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000005"
+    },
+    {
+      "id": "2013",
+      "year": 2013,
+      "label": "2013",
+      "file": "PianoSSM_XL_MH_2013_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000006"
+    },
+    {
+      "id": "2014",
+      "year": 2014,
+      "label": "2014",
+      "file": "PianoSSM_XL_MH_2014_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000007"
+    },
+    {
+      "id": "2015",
+      "year": 2015,
+      "label": "2015",
+      "file": "PianoSSM_XL_MH_2015_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000008"
+    },
+    {
+      "id": "2017",
+      "year": 2017,
+      "label": "2017",
+      "file": "PianoSSM_XL_MH_2017_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000009"
+    },
+    {
+      "id": "2018",
+      "year": 2018,
+      "label": "2018",
+      "file": "PianoSSM_XL_MH_2018_44100.onnx",
+      "sample_rate": 44100,
+      "frame_size": 512,
+      "state_dim": 256,
+      "sha256": "000000000000000000000000000000000000000000000000000000000000000a"
+    }
+  ]
+}
