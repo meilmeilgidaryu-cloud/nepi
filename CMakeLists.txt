@@ -75,19 +75,13 @@ if(ONNXRUNTIME_ROOT AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.
             set(ONNXRUNTIME_DLL "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
         endif()
 
-        # Fail configure if headers are not the pinned API generation
         file(READ "${ONNXRUNTIME_INCLUDE_DIR}/onnxruntime_c_api.h" _ORT_C_API_H)
         string(REGEX MATCH "#define[ \t]+ORT_API_VERSION[ \t]+([0-9]+)" _ort_ver_match "${_ORT_C_API_H}")
         if(CMAKE_MATCH_1)
             message(STATUS "ORT_API_VERSION in headers: ${CMAKE_MATCH_1}")
-            if(NOT CMAKE_MATCH_1 STREQUAL "17")
-                message(WARNING "Expected ORT_API_VERSION 17 for ORT 1.17.x, got ${CMAKE_MATCH_1}")
-            endif()
         endif()
 
         message(STATUS "ONNX Runtime: ${ONNXRUNTIME_ROOT}")
-        message(STATUS "ONNX Runtime lib: ${ONNXRUNTIME_LIB}")
-        message(STATUS "ONNX Runtime dll: ${ONNXRUNTIME_DLL}")
     endif()
 endif()
 if(NOT NEPI_HAS_ONNXRUNTIME)
@@ -116,7 +110,6 @@ function(nepi_apply_ort target_name)
     target_compile_definitions(${target_name} PRIVATE NEPI_HAS_ONNXRUNTIME=1)
 
     if(MSVC)
-        # Do not load onnxruntime.dll at process start (moduleinfo / juce_vst3_helper).
         target_link_options(${target_name} PRIVATE "/DELAYLOAD:onnxruntime.dll")
         target_link_libraries(${target_name} PRIVATE delayimp)
     endif()
@@ -177,7 +170,6 @@ target_link_libraries(nepi
 )
 
 nepi_apply_ort(nepi)
-# Format targets inherit objects from nepi; still need delay-load on the final DLL/EXE.
 if(TARGET nepi_Standalone)
     if(MSVC AND NEPI_HAS_ONNXRUNTIME)
         target_link_options(nepi_Standalone PRIVATE "/DELAYLOAD:onnxruntime.dll")
@@ -195,7 +187,7 @@ endif()
 
 if(NEPI_BUILD_SMOKE_TEST)
     add_executable(PianoSSM_SmokeTest
-        src/smoke_test.cpp
+        tests/SmokeTest.cpp
         src/PianoSSMEngine.cpp
         src/PianoSSMEngine.h
         src/InferenceEngine.cpp
