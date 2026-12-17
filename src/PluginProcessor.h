@@ -1,13 +1,30 @@
 #pragma once
 
 #include <JuceHeader.h>
+
+#include "InferenceEngine.h"
+#include "LockFreeRingBuffer.h"
 #include "PianoSSMEngine.h"
+
+#include <array>
+#include <atomic>
+#include <thread>
+#include <vector>
 
 class NepiAudioProcessor : public juce::AudioProcessor
 {
 public:
+    static constexpr int kFrameSize = 512;
+    static constexpr int kTargetSampleRate = 44100;
+
+    struct AudioFrame
+    {
+        std::array<float, kFrameSize> samples {};
+        int valid = 0;
+    };
+
     NepiAudioProcessor();
-    ~NepiAudioProcessor() override = default;
+    ~NepiAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -32,7 +49,47 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
+    const juce::AudioProcessorValueTreeState& getAPVTS() const noexcept { return apvts; }
+
+    InferenceEngine& getInferenceEngine() noexcept { return inference; }
+    const InferenceEngine& getInferenceEngine() const noexcept { return inference; }
+
+    double getCurrentSampleRate() const noexcept { return currentSampleRate.load(); }
+    bool isSampleRateOk() const noexcept
+    {
+        return std::abs (currentSampleRate.load() - static_cast<double> (kTargetSampleRate)) < 1.0;
+    }
+
+    juce::String getStatusText() const;
+
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
 private:
-    PianoSSMEngine engine;
+    void workerLoop();
+    void applyHeadFromParameter();
+
+    juce::AudioProcessorValueTreeState apvts;
+
+    InferenceEngine inference;
+    PianoSSMEngine fallbackEngine;
+
+    LockFreeRingBuffer<AudioFrame> requestRing { 32 };
+    LockFreeRingBuffer<AudioFrame> responseRing { 32 };
+
+    std::vector<float> monoScratch;
+    std::vector<float> dryScratch;
+    int fifoWritePos = 0;
+    std::array<float, kFrameSize> fifoGather {};
+
+    std::thread workerThread;
+    std::atomic<bool> workerRunning { false };
+
+    std::atomic<double> currentSampleRate { 44100.0 };
+    std::atomic<int> currentBlockSize { 512 };
+
+    std::atomic<int> lastActiveYear { 0 };
+    juce::String lastHeadId;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NepiAudioProcessor)
 };
