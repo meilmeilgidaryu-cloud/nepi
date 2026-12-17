@@ -9,6 +9,10 @@
 #include <thread>
 #include <vector>
 
+// NOTE: Do not construct any Ort::* objects in InferenceEngine's constructor.
+// juce_vst3_helper loads the plugin while writing moduleinfo.json; any ORT API
+// call at that time can clash with a different onnxruntime.dll already in-process.
+
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
   #include <onnxruntime_cxx_api.h>
 #endif
@@ -92,7 +96,8 @@ private:
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
     std::unique_ptr<Ort::Env> env_;
     std::unique_ptr<Ort::SessionOptions> sessionOptions_;
-    Ort::AllocatorWithDefaultOptions allocator_;
+    // Heap-allocated so the InferenceEngine ctor does not touch ORT APIs.
+    std::unique_ptr<Ort::AllocatorWithDefaultOptions> allocator_;
 #endif
 
     std::filesystem::path modelsRoot_;

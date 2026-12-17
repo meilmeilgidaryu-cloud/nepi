@@ -125,9 +125,7 @@ std::vector<std::string> splitHeadObjects(const std::string& json)
 
 InferenceEngine::InferenceEngine()
 {
-    // Intentionally do NOT construct Ort::Env here.
-    // juce_vst3_helper loads the plugin during moduleinfo generation; creating ORT
-    // in the AudioProcessor ctor caused API-version clashes / access violations.
+    // Zero ORT API calls here (no Ort::Env, no AllocatorWithDefaultOptions).
     active_.store(std::shared_ptr<HeadRuntime>{}, std::memory_order_release);
 }
 
@@ -136,6 +134,14 @@ InferenceEngine::~InferenceEngine()
     stopLoader_.store(true, std::memory_order_release);
     if (loaderThread_.joinable())
         loaderThread_.join();
+
+#if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
+    // Drop sessions before env
+    active_.store(std::shared_ptr<HeadRuntime>{}, std::memory_order_release);
+    allocator_.reset();
+    sessionOptions_.reset();
+    env_.reset();
+#endif
 }
 
 void InferenceEngine::ensureOrtEnv()
@@ -148,6 +154,7 @@ void InferenceEngine::ensureOrtEnv()
     sessionOptions_ = std::make_unique<Ort::SessionOptions>();
     sessionOptions_->SetIntraOpNumThreads(1);
     sessionOptions_->SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
+    allocator_ = std::make_unique<Ort::AllocatorWithDefaultOptions>();
 #endif
 }
 
@@ -233,8 +240,6 @@ bool InferenceEngine::initialize(const fs::path& preferredModelsDir)
     if (initialized_)
         return true;
 
-    ensureOrtEnv();
-
     const auto roots = candidateModelRoots(preferredModelsDir);
     fs::path foundManifest;
     for (const auto& root : roots)
@@ -257,6 +262,9 @@ bool InferenceEngine::initialize(const fs::path& preferredModelsDir)
 
     if (! loadManifest(foundManifest))
         return false;
+
+    // ORT env only after manifest is OK (still not during moduleinfo if prepareToPlay-only)
+    ensureOrtEnv();
 
     stopLoader_.store(false, std::memory_order_release);
     if (! loaderThread_.joinable())
@@ -306,7 +314,7 @@ std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor
 #if defined(NEPI_HAS_ONNXRUNTIME) && NEPI_HAS_ONNXRUNTIME
     try
     {
-        if (! env_ || ! sessionOptions_)
+        if (! env_ || ! sessionOptions_ || ! allocator_)
         {
             setError("ORT env not ready");
             return rt;
@@ -326,12 +334,12 @@ std::shared_ptr<HeadRuntime> InferenceEngine::createRuntime(const HeadDescriptor
 
         for (size_t i = 0; i < inCount; ++i)
         {
-            auto name = rt->session->GetInputNameAllocated(i, allocator_);
+            auto name = rt->session->GetInputNameAllocated(i, *allocator_);
             rt->inputNamesOwned.emplace_back(name.get());
         }
         for (size_t i = 0; i < outCount; ++i)
         {
-            auto name = rt->session->GetOutputNameAllocated(i, allocator_);
+            auto name = rt->session->GetOutputNameAllocated(i, *allocator_);
             rt->outputNamesOwned.emplace_back(name.get());
         }
         for (const auto& s : rt->inputNamesOwned)
