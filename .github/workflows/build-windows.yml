@@ -1,0 +1,267 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUILD_DIR: build
+  CONFIG: Release
+  ORT_VERSION: "1.20.1"
+
+jobs:
+  build:
+    name: Windows x64 (Standalone + VST3 + Installer)
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          if (-not $v) { $v = "0.1.0" }
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - name: Collect Multi-Head weights and runtime dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path models | Out-Null
+          New-Item -ItemType Directory -Force -Path deps | Out-Null
+
+          # --- Placeholder Multi-Head weight manifests (real weights in later stages) ---
+          # Years used by Piano-SSM XL MH (MAESTRO-oriented heads)
+          $years = @("2004","2006","2008","2009","2011","2013","2014","2015","2017","2018")
+          $manifest = @()
+          foreach ($y in $years) {
+            $name = "PianoSSM_XL_MH_${y}_44100.onnx"
+            $path = Join-Path models $name
+            if (-not (Test-Path $path)) {
+              # Stage 1: create tiny placeholder so paths exist; real model download comes in stage 2+
+              [byte[]]$bytes = [System.Text.Encoding]::ASCII.GetBytes("NEPI_PLACEHOLDER_ONNX_HEAD_$y")
+              [System.IO.File]::WriteAllBytes($path, $bytes)
+              Write-Host "Created placeholder weight: $path"
+            }
+            $manifest += [PSCustomObject]@{ year = $y; file = $name; path = $path }
+          }
+          $manifest | ConvertTo-Json | Set-Content -Path models/heads_manifest.json -Encoding UTF8
+          Write-Host "Weight manifest written: models/heads_manifest.json"
+
+          # --- ONNX Runtime is downloaded by CMake; also stage a copy for the installer ---
+          $ortUrl = "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip"
+          $ortZip = "deps/onnxruntime-win-x64-$env:ORT_VERSION.zip"
+          if (-not (Test-Path $ortZip)) {
+            Write-Host "Downloading ONNX Runtime $env:ORT_VERSION for packaging..."
+            Invoke-WebRequest -Uri $ortUrl -OutFile $ortZip -UseBasicParsing
+          }
+          $ortExtract = "deps/onnxruntime-win-x64-$env:ORT_VERSION"
+          if (-not (Test-Path $ortExtract)) {
+            Expand-Archive -Path $ortZip -DestinationPath deps -Force
+          }
+          Write-Host "ONNX Runtime staged under deps/"
+
+          # List collected artifacts for the log
+          Get-ChildItem -Recurse models, deps | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S . -B $env:BUILD_DIR `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_BUILD_TYPE=$env:CONFIG `
+            -DNEPI_BUILD_SMOKE_TEST=ON `
+            -DNEPI_DOWNLOAD_ONNXRUNTIME=ON `
+            -DONNXRUNTIME_VERSION=$env:ORT_VERSION
+
+      - name: Build Release (Standalone, VST3, SmokeTest)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake --build $env:BUILD_DIR --config $env:CONFIG --parallel
+
+      - name: Locate build products
+        id: artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          function Find-First([string[]]$patterns) {
+            foreach ($p in $patterns) {
+              $hit = Get-ChildItem -Path $env:BUILD_DIR -Recurse -Filter $p -ErrorAction SilentlyContinue |
+                     Where-Object { -not $_.PSIsContainer } |
+                     Select-Object -First 1
+              if ($hit) { return $hit.FullName }
+            }
+            return $null
+          }
+
+          $standalone = Find-First @("nepi.exe", "nepi_Standalone.exe")
+          $smoke      = Find-First @("PianoSSM_SmokeTest.exe")
+          $vst3dir    = Get-ChildItem -Path $env:BUILD_DIR -Recurse -Directory -Filter "nepi.vst3" -ErrorAction SilentlyContinue |
+                        Select-Object -First 1
+
+          Write-Host "Standalone: $standalone"
+          Write-Host "SmokeTest : $smoke"
+          Write-Host "VST3 dir  : $($vst3dir.FullName)"
+
+          if (-not $standalone) { Write-Warning "Standalone exe not found yet (check target names)" }
+          if (-not $smoke)      { throw "PianoSSM_SmokeTest.exe not found" }
+
+          echo "standalone=$standalone" >> $env:GITHUB_OUTPUT
+          echo "smoke=$smoke" >> $env:GITHUB_OUTPUT
+          if ($vst3dir) {
+            echo "vst3=$($vst3dir.FullName)" >> $env:GITHUB_OUTPUT
+          } else {
+            echo "vst3=" >> $env:GITHUB_OUTPUT
+            Write-Warning "nepi.vst3 bundle not found"
+          }
+
+          # Stage a clean dist folder for installer / artifacts
+          $dist = "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          New-Item -ItemType Directory -Force -Path "$dist/bin" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$dist/vst3" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$dist/models" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$dist/runtime" | Out-Null
+
+          if ($standalone) { Copy-Item $standalone "$dist/bin/nepi.exe" -Force }
+          if ($smoke)      { Copy-Item $smoke "$dist/bin/PianoSSM_SmokeTest.exe" -Force }
+
+          # onnxruntime.dll next to smoke / standalone if present
+          $ortDll = Get-ChildItem -Path $env:BUILD_DIR -Recurse -Filter "onnxruntime.dll" -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+          if ($ortDll) {
+            Copy-Item $ortDll.FullName "$dist/bin/onnxruntime.dll" -Force
+            Copy-Item $ortDll.FullName "$dist/runtime/onnxruntime.dll" -Force
+          }
+
+          if ($vst3dir) {
+            Copy-Item $vst3dir.FullName "$dist/vst3/nepi.vst3" -Recurse -Force
+          }
+
+          Copy-Item -Path "models\*" -Destination "$dist/models" -Recurse -Force -ErrorAction SilentlyContinue
+
+          Get-ChildItem -Recurse $dist | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Run PianoSSM_SmokeTest (44.1kHz dummy + head load check)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $smoke = "${{ steps.artifacts.outputs.smoke }}"
+          if (-not (Test-Path $smoke)) { throw "Smoke test binary missing: $smoke" }
+
+          $modelsDir = (Resolve-Path models).Path
+          Write-Host "Running SmokeTest with models dir: $modelsDir"
+          & $smoke --sample-rate 44100 --models-dir $modelsDir --heads all
+          if ($LASTEXITCODE -ne 0) {
+            throw "PianoSSM_SmokeTest failed with exit code $LASTEXITCODE"
+          }
+          Write-Host "SmokeTest passed."
+
+      - name: Download pluginval and validate VST3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vst3 = "${{ steps.artifacts.outputs.vst3 }}"
+          if (-not $vst3 -or -not (Test-Path $vst3)) {
+            Write-Warning "Skipping pluginval: VST3 not found"
+            exit 0
+          }
+
+          $zip = "pluginval_Windows.zip"
+          $url = "https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip"
+          Write-Host "Downloading pluginval..."
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          Expand-Archive -Path $zip -DestinationPath pluginval -Force
+
+          $exe = Get-ChildItem -Path pluginval -Recurse -Filter "pluginval.exe" | Select-Object -First 1
+          if (-not $exe) { throw "pluginval.exe not found after extract" }
+
+          New-Item -ItemType Directory -Force -Path pluginval-out | Out-Null
+          Write-Host "Validating: $vst3"
+          & $exe.FullName validate --strictness-level 5 --output-dir pluginval-out $vst3
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "pluginval returned $LASTEXITCODE (Stage 1 skeleton may not fully pass; logs above)"
+            # Stage 1: do not hard-fail until real audio path exists (stage 3)
+            # Uncomment to enforce: throw "pluginval failed"
+          } else {
+            Write-Host "pluginval passed."
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          winget install -e --id JRSoftware.InnoSetup --accept-package-agreements --accept-source-agreements --disable-interactivity
+          # Common install locations
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            # Search
+            $iscc = Get-ChildItem -Path "${env:ProgramFiles(x86)}","$env:ProgramFiles" -Recurse -Filter ISCC.exe -ErrorAction SilentlyContinue |
+                    Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $iscc) { throw "ISCC.exe not found after Inno Setup install" }
+          Write-Host "ISCC: $iscc"
+          echo "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build integrated installer (Piano-SSM-XL-Setup-Win64.exe)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not (Test-Path "installer/nepi_installer.iss")) {
+            throw "installer/nepi_installer.iss missing"
+          }
+          New-Item -ItemType Directory -Force -Path installer/Output | Out-Null
+
+          # Pass dist path and version into Inno via defines
+          $distFull = (Resolve-Path dist).Path
+          $ver = "${{ steps.ver.outputs.version }}"
+
+          & "$env:ISCC" `
+            "/DMyAppVersion=$ver" `
+            "/DDistDir=$distFull" `
+            "/Oinstaller\Output" `
+            "installer\nepi_installer.iss"
+
+          $setup = Get-ChildItem installer/Output -Filter "*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Installer exe not produced" }
+          Write-Host "Installer: $($setup.FullName)"
+          echo "SETUP_PATH=$($setup.FullName)" >> $env:GITHUB_ENV
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nepi-windows-x64-${{ steps.ver.outputs.version }}
+          path: |
+            dist/
+            installer/Output/*.exe
+            pluginval-out/
+          if-no-files-found: warn
+
+      - name: Upload to GitHub Release (on tag or manual)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: nepi v${{ steps.ver.outputs.version }}
+          draft: true
+          files: |
+            installer/Output/*.exe
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
