@@ -3,22 +3,15 @@
 #include <string>
 #include <vector>
 
-#if defined(JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED) || defined(JucePlugin_Name)
-  #include <JuceHeader.h>
-  #define NEPI_HAS_JUCE 1
-#else
-  #define NEPI_HAS_JUCE 0
-#endif
-
+/** Pure C++ engine core — no JUCE includes (shared by plugin + SmokeTest). */
 class PianoSSMEngine
 {
 public:
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
 
-#if NEPI_HAS_JUCE
-    void process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi);
-#endif
+    /** Process interleaved stereo float buffer in-place. MIDI plane is stage-2+. */
+    void processInterleavedStereo (float* interleavedStereo, int numFrames);
 
     int loadHeadsFromDirectory (const std::string& modelsDir);
     int getNumHeads() const noexcept { return numHeads_; }

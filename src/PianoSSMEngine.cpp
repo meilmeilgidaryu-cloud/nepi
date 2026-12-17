@@ -30,6 +30,7 @@ int PianoSSMEngine::loadHeadsFromDirectory (const std::string& modelsDir)
     {
         if (! entry.is_regular_file())
             continue;
+
         const auto name = entry.path().filename().string();
         if (name.find ("PianoSSM_XL_MH_") != std::string::npos
             && entry.path().extension() == ".onnx")
@@ -42,10 +43,13 @@ int PianoSSMEngine::loadHeadsFromDirectory (const std::string& modelsDir)
     return numHeads_;
 }
 
-#if NEPI_HAS_JUCE
-void PianoSSMEngine::process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void PianoSSMEngine::processInterleavedStereo (float* interleavedStereo, int numFrames)
 {
-    // Stage 1: silence (real inference in later stages)
-    buffer.clear();
+    if (interleavedStereo == nullptr || numFrames <= 0)
+        return;
+
+    // Stage 1: silence (real Piano-SSM inference comes in stage 2+)
+    const int n = numFrames * 2;
+    for (int i = 0; i < n; ++i)
+        interleavedStereo[i] = 0.0f;
 }
-#endif
