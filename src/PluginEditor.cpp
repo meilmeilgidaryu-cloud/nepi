@@ -9,12 +9,12 @@ NepiAudioProcessorEditor::NepiAudioProcessorEditor (NepiAudioProcessor& p)
     setResizable (false, false);
 
     titleLabel.setText ("nepi", juce::dontSendNotification);
-    titleLabel.setFont (juce::Font (juce::FontOptions (28.0f).withStyle ("Bold")));
+    titleLabel.setFont (juce::FontOptions (28.0f, juce::Font::bold));
     titleLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (titleLabel);
 
     subtitleLabel.setText ("Piano-SSM XL  ·  44.1 kHz Multi-Head", juce::dontSendNotification);
-    subtitleLabel.setFont (juce::Font (juce::FontOptions (14.0f)));
+    subtitleLabel.setFont (juce::FontOptions (14.0f));
     subtitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xff90a4ae));
     subtitleLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (subtitleLabel);
@@ -23,7 +23,6 @@ NepiAudioProcessorEditor::NepiAudioProcessorEditor (NepiAudioProcessor& p)
     yearLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (yearLabel);
 
-    // Populate from APVTS choice parameter
     if (auto* yearParam = dynamic_cast<juce::AudioParameterChoice*> (processor.getAPVTS().getParameter ("year")))
     {
         yearBox.addItemList (yearParam->choices, 1);
@@ -64,15 +63,15 @@ NepiAudioProcessorEditor::NepiAudioProcessorEditor (NepiAudioProcessor& p)
         processor.getAPVTS(), "bypass", bypassButton);
 
     srLabel.setJustificationType (juce::Justification::centredLeft);
-    srLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
+    srLabel.setFont (juce::FontOptions (13.0f));
     addAndMakeVisible (srLabel);
 
     modelLabel.setJustificationType (juce::Justification::centredLeft);
-    modelLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
+    modelLabel.setFont (juce::FontOptions (13.0f));
     addAndMakeVisible (modelLabel);
 
     statusLabel.setJustificationType (juce::Justification::topLeft);
-    statusLabel.setFont (juce::Font (juce::FontOptions (12.0f)));
+    statusLabel.setFont (juce::FontOptions (12.0f));
     statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffb0bec5));
     addAndMakeVisible (statusLabel);
 
@@ -91,15 +90,15 @@ void NepiAudioProcessorEditor::timerCallback()
     const int sr = processor.getReportedSampleRate();
     const bool srOk = (sr == 44100);
     srLabel.setText ("Sample Rate: " + juce::String (sr) + " Hz"
-                         + (srOk ? "  ✓  (model native)" : "  ⚠  expected 44100 Hz"),
+                         + (srOk ? "  OK (model native)" : "  WARN expected 44100 Hz"),
                      juce::dontSendNotification);
     srLabel.setColour (juce::Label::textColourId,
                        srOk ? juce::Colour (0xff69f0ae) : juce::Colour (0xffffab40));
 
     const int year = processor.getActiveModelYear();
     const bool ready = processor.isEngineReady();
-    modelLabel.setText ("Active Head: " + (year > 0 ? juce::String (year) : juce::String ("—"))
-                            + (ready ? "  ·  engine ready" : "  ·  engine not ready"),
+    modelLabel.setText ("Active Head: " + (year > 0 ? juce::String (year) : juce::String ("-"))
+                            + (ready ? "  | engine ready" : "  | engine not ready"),
                         juce::dontSendNotification);
     modelLabel.setColour (juce::Label::textColourId,
                           ready ? juce::Colour (0xff82b1ff) : juce::Colour (0xffff8a80));
@@ -111,14 +110,12 @@ void NepiAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff12121a));
 
-    // Header bar
     g.setColour (juce::Colour (0xff1a1a28));
     g.fillRect (0, 0, getWidth(), 64);
 
     g.setColour (juce::Colour (0xff3d5afe));
     g.fillRect (0, 64, getWidth(), 2);
 
-    // Status panel background
     g.setColour (juce::Colour (0xff181822));
     g.fillRoundedRectangle (16.0f, (float) getHeight() - 110.0f,
                             (float) getWidth() - 32.0f, 94.0f, 8.0f);

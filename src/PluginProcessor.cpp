@@ -1,11 +1,13 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <chrono>
+#include <thread>
+
 namespace
 {
 juce::StringArray buildYearChoices()
 {
-    // Keep in sync with models_manifest.json Multi-Head years
     return { "2004", "2006", "2008", "2009", "2011", "2013", "2014", "2015", "2017", "2018" };
 }
 } // namespace
@@ -18,7 +20,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NepiAudioProcessor::createPa
         juce::ParameterID { "year", 1 },
         "Model Year",
         buildYearChoices(),
-        9)); // default 2018 (last index)
+        9));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "inputGain", 1 },
@@ -31,8 +33,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout NepiAudioProcessor::createPa
         juce::ParameterID { "mix", 1 },
         "Dry/Wet",
         juce::NormalisableRange<float> { 0.0f, 1.0f, 0.001f },
-        1.0f,
-        juce::AudioParameterFloatAttributes().withLabel ("%")));
+        1.0f));
 
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "bypass", 1 },
@@ -49,7 +50,6 @@ NepiAudioProcessor::NepiAudioProcessor()
 {
     apvts.addParameterListener ("year", this);
     apvts.addParameterListener ("bypass", this);
-
     setStatus ("Constructed — waiting for prepareToPlay");
 }
 
@@ -103,7 +103,6 @@ void NepiAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     requestRing_.clear();
     responseRing_.clear();
 
-    // Resolve models: ProgramData → exe-relative → ./models
     const juce::File programData ("C:/ProgramData/Piano-SSM XL/models");
     const juce::File exeModels = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
                                      .getParentDirectory()
@@ -134,7 +133,6 @@ void NepiAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
                    + " | heads=" + juce::String (heads)
                    + " | year=" + juce::String (activeModelYear.load()));
 
-    // Apply current year choice from APVTS
     if (auto* yearParam = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter ("year")))
     {
         const int idx = yearParam->getIndex();
@@ -183,10 +181,8 @@ void NepiAudioProcessor::workerLoop()
             continue;
         }
 
-        // Heavy path: ONNX / SSM inference off the audio thread
         engine.getInference().process (frame.midiPlane, frame.audioMono, frame.numFrames);
 
-        // Drop if consumer is behind (keep latest)
         NepiAudioFrame discarded;
         while (responseRing_.full() && responseRing_.pop (discarded))
         {
@@ -197,7 +193,7 @@ void NepiAudioProcessor::workerLoop()
     }
 }
 
-void NepiAudioProcessor::parameterChanged (const juce::String& parameterID, float /*newValue*/)
+void NepiAudioProcessor::parameterChanged (const juce::String& parameterID, float)
 {
     if (parameterID == "year")
     {
@@ -213,13 +209,12 @@ void NepiAudioProcessor::parameterChanged (const juce::String& parameterID, floa
 
 void NepiAudioProcessor::buildMidiPlaneFromBuffer (const juce::MidiBuffer& midi, int numFrames)
 {
-    // Update key targets from MIDI events
     for (const auto metadata : midi)
     {
         const auto msg = metadata.getMessage();
         if (msg.isNoteOn())
         {
-            const int key = juce::jlimit (0, kMidiKeys - 1, msg.getNoteNumber() - 21); // A0=21
+            const int key = juce::jlimit (0, kMidiKeys - 1, msg.getNoteNumber() - 21);
             keyTarget_[key] = juce::jlimit (0.0f, 1.0f, msg.getFloatVelocity());
         }
         else if (msg.isNoteOff())
@@ -234,7 +229,6 @@ void NepiAudioProcessor::buildMidiPlaneFromBuffer (const juce::MidiBuffer& midi,
         }
     }
 
-    // Smooth gate envelope per sample into plane [frame, key]
     constexpr float attack = 0.002f;
     constexpr float release = 0.001f;
 
@@ -248,7 +242,7 @@ void NepiAudioProcessor::buildMidiPlaneFromBuffer (const juce::MidiBuffer& midi,
             const float target = keyTarget_[k];
             float& level = keyLevel_[k];
             const float coeff = (target > level) ? attack : release;
-            level += (target - level) * coeff * 64.0f; // scale vs block density
+            level += (target - level) * coeff * 64.0f;
             if (level < 1.0e-5f)
                 level = 0.0f;
             midiPlaneScratch_[(size_t) f * kMidiKeys + (size_t) k] = level;
@@ -267,23 +261,19 @@ void NepiAudioProcessor::applyGainAndMix (juce::AudioBuffer<float>& buffer,
 
     if (bypassed)
     {
-        // Synth: bypass → silence (no audio input bus)
         buffer.clear();
         return;
     }
 
     const float wetGain = juce::jlimit (0.0f, 1.0f, mix) * inputGain;
-    const float dryGain = (1.0f - juce::jlimit (0.0f, 1.0f, mix));
 
-    // Dry path for a synth is silence; keep formula for future side-chain
     for (int ch = 0; ch < numCh; ++ch)
     {
         auto* out = buffer.getWritePointer (ch);
         for (int i = 0; i < numFrames; ++i)
         {
             const float wet = wetMono != nullptr ? wetMono[i] : 0.0f;
-            out[i] = wet * wetGain; // dry=0 for pure synth
-            juce::ignoreUnused (dryGain);
+            out[i] = wet * wetGain;
         }
     }
 }
@@ -310,7 +300,6 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     buildMidiPlaneFromBuffer (midi, numFrames);
     midi.clear();
 
-    // --- push work to inference worker (non-blocking) ---
     NepiAudioFrame req;
     req.numFrames = numFrames;
     req.sequence = frameSequence_.fetch_add (1, std::memory_order_relaxed) + 1;
@@ -318,14 +307,10 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     std::memcpy (req.midiPlane, midiPlaneScratch_.data(), planeBytes);
     std::memset (req.audioMono, 0, (size_t) numFrames * sizeof (float));
 
-    // If ring is full, drop oldest request to avoid blocking audio thread
     NepiAudioFrame discarded;
-    while (requestRing_.full() && requestRing_.pop (discarded))
-    {
-    }
+    while (requestRing_.full() && requestRing_.pop (discarded)) {}
     requestRing_.push (req);
 
-    // --- pull latest completed response (lock-free) ---
     NepiAudioFrame resp;
     bool got = false;
     while (responseRing_.pop (resp))
@@ -343,12 +328,10 @@ void NepiAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
     else
     {
-        // Underrun: silence (worker still warming / placeholder weights)
         std::fill (wetScratch_.begin(), wetScratch_.begin() + numFrames, 0.0f);
     }
 
     applyGainAndMix (buffer, wetScratch_.data(), numFrames, inputGain, mix, false);
-
     activeModelYear = engine.getActiveYear();
 }
 
