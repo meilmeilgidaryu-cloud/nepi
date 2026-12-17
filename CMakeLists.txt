@@ -25,9 +25,6 @@ else()
 endif()
 message(STATUS "nepi version: ${NEPI_VERSION}")
 
-# ---------------------------------------------------------------------------
-# JUCE (FetchContent)
-# ---------------------------------------------------------------------------
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 
@@ -43,9 +40,6 @@ set(JUCE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(JUCE_BUILD_EXTRAS   OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(juce)
 
-# ---------------------------------------------------------------------------
-# ONNX Runtime Windows x64 SDK (configure-time download or override)
-# ---------------------------------------------------------------------------
 set(ONNXRUNTIME_VERSION "1.20.1" CACHE STRING "ONNX Runtime version")
 set(ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime root (optional)")
 
@@ -83,9 +77,6 @@ if(NOT NEPI_HAS_ONNXRUNTIME)
     message(WARNING "ONNX Runtime not found — building without ORT link")
 endif()
 
-# ---------------------------------------------------------------------------
-# Plugin: Standalone + VST3
-# ---------------------------------------------------------------------------
 juce_add_plugin(nepi
     COMPANY_NAME "nepi"
     BUNDLE_ID "com.nepi.pianossm"
@@ -103,6 +94,9 @@ juce_add_plugin(nepi
     COPY_PLUGIN_AFTER_BUILD FALSE
     VST3_CATEGORIES Instrument Synth
 )
+
+# Generates JuceHeader.h on the include path for this target (required for #include <JuceHeader.h>)
+juce_generate_juce_header(nepi)
 
 target_sources(nepi PRIVATE
     src/PluginProcessor.cpp
@@ -149,9 +143,6 @@ else()
     target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=0)
 endif()
 
-# ---------------------------------------------------------------------------
-# Headless smoke test (no JUCE dependency)
-# ---------------------------------------------------------------------------
 if(NEPI_BUILD_SMOKE_TEST)
     add_executable(PianoSSM_SmokeTest
         src/smoke_test.cpp
