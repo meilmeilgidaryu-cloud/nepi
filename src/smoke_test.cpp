@@ -8,12 +8,25 @@
 #include <string>
 #include <vector>
 #include <cstring>
+#include <cmath>
+#include <cstdlib>
+
+#ifndef NEPI_VERSION
+#define NEPI_VERSION "0.0.0"
+#endif
+
+#ifndef NEPI_HAS_ONNXRUNTIME
+#define NEPI_HAS_ONNXRUNTIME 0
+#endif
 
 #if NEPI_HAS_ONNXRUNTIME
-  // Include is optional in stage 1; presence is logged only.
-  #if __has_include(<onnxruntime_cxx_api.h>)
-    #include <onnxruntime_cxx_api.h>
-    #define NEPI_ORT_HEADER 1
+  #if defined(__has_include)
+    #if __has_include(<onnxruntime_cxx_api.h>)
+      #include <onnxruntime_cxx_api.h>
+      #define NEPI_ORT_HEADER 1
+    #else
+      #define NEPI_ORT_HEADER 0
+    #endif
   #else
     #define NEPI_ORT_HEADER 0
   #endif
@@ -64,33 +77,28 @@ int main (int argc, char** argv)
     PianoSSMEngine engine;
     engine.prepare (sampleRate, 512);
 
-    juce::File dir (modelsDir);
-    const int n = engine.loadHeadsFromDirectory (dir);
-    std::cout << "heads loaded : " << n << "\n";
+    const int nHeads = engine.loadHeadsFromDirectory (modelsDir);
+    std::cout << "heads loaded : " << nHeads << "\n";
+    for (const auto& f : engine.getHeadFiles())
+        std::cout << "  - " << f << "\n";
 
-    if (n <= 0)
+    if (nHeads <= 0)
     {
         std::cerr << "ERROR: no Multi-Head weight files found under " << modelsDir << "\n";
         return 3;
     }
 
-    // Dummy audio buffer exercise (silence path)
-    juce::AudioBuffer<float> buffer (2, 512);
-    juce::MidiBuffer midi;
-    buffer.clear();
-    engine.process (buffer, midi);
+    // Dummy 44.1 kHz stereo block
+    const int frames = 512;
+    std::vector<float> interleaved (static_cast<size_t> (frames * 2), 1.0f);
+    engine.process (interleaved.data(), frames);
 
-    // Basic finite check
-    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    for (int i = 0; i < frames * 2; ++i)
     {
-        const float* d = buffer.getReadPointer (ch);
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        if (! std::isfinite (interleaved[static_cast<size_t> (i)]))
         {
-            if (! std::isfinite (d[i]))
-            {
-                std::cerr << "ERROR: non-finite sample in output\n";
-                return 4;
-            }
+            std::cerr << "ERROR: non-finite sample in output\n";
+            return 4;
         }
     }
 

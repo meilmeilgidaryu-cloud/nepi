@@ -19,7 +19,7 @@
 #define MyAppExeName "nepi.exe"
 
 [Setup]
-AppId={{A7E3C1D2-9F40-4B2E-8C1A-NEPI44KHZMH}}
+AppId={{A7E3C1D2-9F40-4B2E-8C1A-44KHZMH01}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -29,7 +29,6 @@ AppUpdatesURL={#MyAppURL}
 DefaultDirName={autopf}\nepi
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-LicenseFile=
 OutputDir=Output
 OutputBaseFilename=Piano-SSM-XL-Setup-Win64
 Compression=lzma2
@@ -49,14 +48,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "vst3"; Description: "Install VST3 plugin"; GroupDescription: "Plugins"; Flags: checkedonce
 
 [Files]
-; Standalone + runtime
 Source: "{#DistDir}\bin\*"; DestDir: "{app}\bin"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Multi-Head weights (placeholders in stage 1; real weights later)
 Source: "{#DistDir}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Extra runtime copy
-Source: "{#DistDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: DirExists(ExpandConstant('{#DistDir}\runtime'))
-; VST3 bundle
-Source: "{#DistDir}\vst3\nepi.vst3\*"; DestDir: "{commoncf64}\VST3\nepi.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: vst3
+Source: "{#DistDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion skipifsourcedoesntexist recursesubdirs createallsubdirs
+Source: "{#DistDir}\vst3\nepi.vst3\*"; DestDir: "{commoncf64}\VST3\nepi.vst3"; Flags: ignoreversion skipifsourcedoesntexist recursesubdirs createallsubdirs; Tasks: vst3
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\bin\{#MyAppExeName}"
@@ -64,9 +59,3 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\bin\{#MyAppExeName}"; Tasks
 
 [Run]
 Filename: "{app}\bin\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-
-[Code]
-function DirExists(Dir: String): Boolean;
-begin
-  Result := DirExists(Dir);
-end;

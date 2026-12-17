@@ -37,6 +37,7 @@ public:
 private:
     PianoSSMEngine engine;
     double currentSampleRate = 44100.0;
+    std::vector<float> interleavedScratch;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NepiAudioProcessor)
 };
