@@ -77,11 +77,8 @@ NepiAudioProcessor::NepiAudioProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "NEPI", createParameterLayout())
 {
-    inference.initialize ({});
-
-    const auto choices = headChoicesFromEngine (inference);
-    juce::ignoreUnused (choices);
-
+    // Do NOT call inference.initialize() here — juce_vst3_helper constructs the
+    // processor while generating moduleinfo.json. ORT init is deferred to prepareToPlay.
     workerRunning.store (true);
     workerThread = std::thread ([this] { workerLoop(); });
 }
@@ -113,8 +110,12 @@ void NepiAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     responseRing.clear();
 
     fallbackEngine.prepare (sampleRate, samplesPerBlock);
+
+    inference.initialize ({});
     inference.resetState();
     applyHeadFromParameter();
+
+    juce::ignoreUnused (headChoicesFromEngine (inference));
 }
 
 void NepiAudioProcessor::releaseResources()
