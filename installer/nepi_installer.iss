@@ -28,10 +28,4 @@ Source: "{#DistDir}\models\*"; DestDir: "{commonappdata}\Piano-SSM XL\models"; F
 Source: "{#DistDir}\runtime\*"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\nepi Standalone"; Filename: "{app}\bin\nepi.exe"; Check: FileExists(ExpandConstant('{app}\bin\nepi.exe'))
-
-[Code]
-function FileExists(FileName: String): Boolean;
-begin
-  Result := FileExists(FileName);
-end;
+Name: "{group}\nepi Standalone"; Filename: "{app}\bin\nepi.exe"
