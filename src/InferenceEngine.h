@@ -44,7 +44,7 @@ struct HeadRuntime
 
     // Persistent diagonal-SSM / recurrent hidden state across audio frames
     std::vector<float> hiddenState;
-    std::vector<int64_t> hiddenShape; // e.g. {1, H} or {1, T, H}
+    std::vector<int64_t> hiddenShape;
     bool hasHiddenIO = false;
     std::string stateInputName;
     std::string stateOutputName;
@@ -53,9 +53,8 @@ struct HeadRuntime
     std::string midiInputName;
 #endif
 
-    // Scratch for one process() call (audio thread)
-    std::vector<float> midiScratch;   // [frames, 88] or [1, 88] depending on graph
-    std::vector<float> audioScratch;  // [frames] mono
+    std::vector<float> midiScratch;
+    std::vector<float> audioScratch;
 };
 
 /**
@@ -75,27 +74,20 @@ public:
     InferenceEngine (const InferenceEngine&) = delete;
     InferenceEngine& operator= (const InferenceEngine&) = delete;
 
-    /** Search fallback paths, load models_manifest.json, optionally load default head. */
     bool initialise (const std::string& explicitModelsDir = {});
-
     void shutdown();
 
-    /** Prepare for a given host sample rate / block size (expects 44100). */
     void prepare (double sampleRate, int maxBlockSize);
-
     void resetState();
 
     /**
-     * Real-time safe process:
-     *  midiPlane : row-major [numFrames x 88] velocities/gates in 0..1 (or nullptr → silence)
-     *  audioOut  : mono [numFrames] (written)
+     * Real-time oriented process:
+     *  midiPlane : row-major [numFrames x 88] in 0..1 (or nullptr → silence)
+     *  audioOut  : mono [numFrames]
      */
     void process (const float* midiPlane, float* audioOut, int numFrames);
 
-    /** Request background load of a year head; audio continues on the previous head until swap. */
     bool requestHeadAsync (int year);
-
-    /** Synchronous load (UI / startup). Returns false on failure. */
     bool loadHeadSync (int year);
 
     int getActiveYear() const;
@@ -108,8 +100,6 @@ public:
     const std::vector<ModelHeadInfo>& getManifestHeads() const { return heads_; }
     std::string getModelsRoot() const { return modelsRoot_; }
     std::string getLastError() const;
-
-    /** Resolved absolute path to models_manifest.json (empty if not found). */
     std::string getManifestPath() const { return manifestPath_; }
 
 private:
@@ -130,8 +120,8 @@ private:
 #endif
 
     void backgroundLoadMain (int year);
+    void setError (const std::string& msg);
 
-    // Manifest
     std::vector<ModelHeadInfo> heads_;
     std::string modelsRoot_;
     std::string manifestPath_;
@@ -139,7 +129,6 @@ private:
     int frameSize_ = 512;
     int midiKeys_ = 88;
 
-    // Active / pending heads (audio thread reads via atomic_load)
     std::shared_ptr<HeadRuntime> activeHead_;
     std::atomic<int> activeYear_ { 0 };
     std::atomic<int> pendingYear_ { 0 };
@@ -156,8 +145,6 @@ private:
     std::unique_ptr<Ort::Env> ortEnv_;
     Ort::SessionOptions sessionOptions_;
     Ort::AllocatorWithDefaultOptions allocator_;
-    Ort::MemoryInfo memoryInfo_ { nullptr };
+    std::unique_ptr<Ort::MemoryInfo> memoryInfo_;
 #endif
-
-    void setError (const std::string& msg);
 };

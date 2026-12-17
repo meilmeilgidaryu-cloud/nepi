@@ -1,16 +1,12 @@
 #pragma once
 
+#include "InferenceEngine.h"
+
 #include <string>
 #include <vector>
 #include <cstdint>
 
-/** Stage-1 skeleton engine.
- *  Later stages will load real Piano-SSM XL Multi-Head ONNX weights
- *  and run causal 44.1 kHz inference from MIDI.
- *
- *  Header is intentionally free of JUCE so PianoSSM_SmokeTest can
- *  link without the full plugin framework.
- */
+/** High-level wrapper used by the JUCE processor and smoke test. */
 class PianoSSMEngine
 {
 public:
@@ -19,20 +15,26 @@ public:
     void prepare (double sampleRate, int maxBlockSize);
     void reset();
 
-    /** Process interleaved stereo float buffer in-place (clears to silence in stage 1). */
+    /** Process interleaved stereo float buffer in-place. */
     void process (float* interleavedStereo, int numFrames);
 
-    /** Load Multi-Head weight file paths from a directory (*.onnx, *.bin, *.pth).
-     *  Returns number of heads registered.
-     */
+    /** Load Multi-Head weight file paths / initialise InferenceEngine. */
     int loadHeadsFromDirectory (const std::string& modelsDir);
 
-    int getNumHeads() const noexcept { return static_cast<int> (headFiles.size()); }
+    bool requestYear (int year);
+    int getActiveYear() const;
+
+    int getNumHeads() const noexcept;
     double getSampleRate() const noexcept { return sampleRate_; }
-    const std::vector<std::string>& getHeadFiles() const noexcept { return headFiles; }
+    const std::vector<std::string>& getHeadFiles() const noexcept { return headFiles_; }
+    InferenceEngine& getInference() noexcept { return inference_; }
 
 private:
+    InferenceEngine inference_;
     double sampleRate_ = 44100.0;
     int maxBlockSize_ = 512;
-    std::vector<std::string> headFiles;
+    std::vector<std::string> headFiles_;
+    std::vector<float> midiPlane_;
+    std::vector<float> monoOut_;
+    bool initialised_ = false;
 };

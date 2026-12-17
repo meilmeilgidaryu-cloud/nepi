@@ -1,6 +1,7 @@
 #include "InferenceEngine.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -25,7 +26,6 @@ std::string trimCopy (std::string s)
     return s;
 }
 
-// Minimal JSON string field extractor: "key" : "value" or "key": number
 bool extractStringField (const std::string& json, const std::string& key, std::string& out)
 {
     const std::string pattern = "\"" + key + "\"";
@@ -71,8 +71,7 @@ bool extractIntField (const std::string& json, const std::string& key, int& out)
     try
     {
         size_t consumed = 0;
-        int v = std::stoi (json.substr (pos), &consumed);
-        out = v;
+        out = std::stoi (json.substr (pos), &consumed);
         return true;
     }
     catch (...)
@@ -134,15 +133,14 @@ std::wstring utf8ToWide (const std::string& s)
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-
 InferenceEngine::InferenceEngine()
 {
 #if NEPI_ORT_ENABLED
     ortEnv_ = std::make_unique<Ort::Env> (ORT_LOGGING_LEVEL_WARNING, "nepi_piano_ssm");
     sessionOptions_.SetIntraOpNumThreads (1);
     sessionOptions_.SetGraphOptimizationLevel (GraphOptimizationLevel::ORT_ENABLE_ALL);
-    memoryInfo_ = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
+    memoryInfo_ = std::make_unique<Ort::MemoryInfo> (
+        Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault));
 #endif
 }
 
@@ -227,7 +225,6 @@ std::vector<std::string> InferenceEngine::defaultSearchRoots (const std::string&
 
     roots.push_back ("./models");
     roots.push_back ("models");
-
     return roots;
 }
 
@@ -240,7 +237,6 @@ bool InferenceEngine::discoverModelsRoot (const std::string& explicitModelsDir)
         if (fileExists (manifest))
         {
             modelsRoot_ = root;
-            // normalize trailing slash removal for joinPath
             while (! modelsRoot_.empty()
                    && (modelsRoot_.back() == '/' || modelsRoot_.back() == '\\'))
                 modelsRoot_.pop_back();
@@ -249,10 +245,8 @@ bool InferenceEngine::discoverModelsRoot (const std::string& explicitModelsDir)
         }
     }
 
-    // Fallback: directory that contains any PianoSSM_XL_MH_*.onnx
     for (const auto& root : roots)
     {
-        // Try 2018 head as probe
         if (fileExists (joinPath (root, "PianoSSM_XL_MH_2018_44100.onnx")))
         {
             modelsRoot_ = root;
@@ -270,19 +264,26 @@ bool InferenceEngine::discoverModelsRoot (const std::string& explicitModelsDir)
 
 bool InferenceEngine::loadManifestFromFile (const std::string& path)
 {
-    std::ifstream in (path, std::ios::binary);
-    if (! in)
+    std::string json;
+    if (! path.empty())
     {
-        setError ("Failed to open manifest: " + path);
-        return false;
+        std::ifstream in (path, std::ios::binary);
+        if (! in)
+        {
+            setError ("Failed to open manifest: " + path);
+            return false;
+        }
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        json = ss.str();
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    const std::string json = ss.str();
 
-    extractIntField (json, "sample_rate", sampleRate_);
-    extractIntField (json, "frame_size", frameSize_);
-    extractIntField (json, "midi_keys", midiKeys_);
+    if (! json.empty())
+    {
+        extractIntField (json, "sample_rate", sampleRate_);
+        extractIntField (json, "frame_size", frameSize_);
+        extractIntField (json, "midi_keys", midiKeys_);
+    }
 
     heads_.clear();
     for (const auto& obj : splitHeadObjects (json))
@@ -305,7 +306,6 @@ bool InferenceEngine::loadManifestFromFile (const std::string& path)
 
     if (heads_.empty())
     {
-        // Synthesize default MAESTRO years if manifest parse failed partially
         const int years[] = { 2004, 2006, 2008, 2009, 2011, 2013, 2014, 2015, 2017, 2018 };
         for (int y : years)
         {
@@ -336,23 +336,9 @@ bool InferenceEngine::initialise (const std::string& explicitModelsDir)
     }
     else
     {
-        // No manifest file — use built-in year list
-        loadManifestFromFile (""); // fills defaults when empty parse
-        heads_.clear();
-        const int years[] = { 2004, 2006, 2008, 2009, 2011, 2013, 2014, 2015, 2017, 2018 };
-        for (int y : years)
-        {
-            ModelHeadInfo h;
-            h.year = y;
-            h.label = "MAESTRO " + std::to_string (y);
-            h.fileName = "PianoSSM_XL_MH_" + std::to_string (y) + "_44100.onnx";
-            h.sampleRate = 44100;
-            h.frameSize = 512;
-            heads_.push_back (std::move (h));
-        }
+        loadManifestFromFile (std::string{});
     }
 
-    // Prefer 2018 or first available on disk
     int defaultYear = heads_.back().year;
     for (const auto& h : heads_)
     {
@@ -399,6 +385,8 @@ void InferenceEngine::resetState()
 
 #if NEPI_ORT_ENABLED
     std::fill (head->hiddenState.begin(), head->hiddenState.end(), 0.0f);
+#else
+    (void) head;
 #endif
 }
 
@@ -442,7 +430,6 @@ std::shared_ptr<HeadRuntime> InferenceEngine::loadHeadFromDisk (const ModelHeadI
 
     if (rt->isPlaceholder)
     {
-        // CI / stage-1 placeholders — engine stays usable (silence path)
         std::cerr << "[InferenceEngine] Placeholder weights for year " << info.year
                   << " (" << path << ", " << sz << " bytes). Inference disabled for this head.\n";
         return rt;
@@ -472,7 +459,6 @@ std::shared_ptr<HeadRuntime> InferenceEngine::loadHeadFromDisk (const ModelHeadI
     }
 #else
     setError ("Built without ONNX Runtime (NEPI_HAS_ONNXRUNTIME=0)");
-    return rt; // still return placeholder-capable runtime
 #endif
 
     return rt;
@@ -514,10 +500,8 @@ void InferenceEngine::inspectSessionIO (HeadRuntime& rt)
         std::transform (lower.begin(), lower.end(), lower.begin(),
                         [] (unsigned char c) { return static_cast<char> (std::tolower (c)); });
         for (auto* k : keys)
-        {
             if (lower.find (k) != std::string::npos)
                 return true;
-        }
         return false;
     };
 
@@ -538,7 +522,6 @@ void InferenceEngine::inspectSessionIO (HeadRuntime& rt)
             rt.audioOutputName = n;
     }
 
-    // Fallbacks by index if names are opaque
     if (rt.midiInputName.empty() && ! rt.inputNames.empty())
         rt.midiInputName = rt.inputNames.front();
     if (rt.audioOutputName.empty() && ! rt.outputNames.empty())
@@ -551,7 +534,6 @@ void InferenceEngine::ensureHiddenState (HeadRuntime& rt)
 {
     if (! rt.session || ! rt.hasHiddenIO)
     {
-        // Default XL-ish hidden size placeholder (H=256 style) for future graphs
         rt.hiddenShape = { 1, 256 };
         rt.hiddenState.assign (256, 0.0f);
         return;
@@ -570,7 +552,7 @@ void InferenceEngine::ensureHiddenState (HeadRuntime& rt)
         for (auto& d : rt.hiddenShape)
         {
             if (d < 0)
-                d = 1; // replace dynamic dim
+                d = 1;
             count *= static_cast<size_t> (d);
         }
         rt.hiddenState.assign (count, 0.0f);
@@ -583,17 +565,12 @@ void InferenceEngine::ensureHiddenState (HeadRuntime& rt)
 
 void InferenceEngine::runOrtGraph (HeadRuntime& rt, const float* midiPlane, float* audioOut, int numFrames)
 {
-    if (! rt.session || rt.isPlaceholder)
+    if (! rt.session || rt.isPlaceholder || ! memoryInfo_)
     {
         if (audioOut != nullptr && numFrames > 0)
             std::fill (audioOut, audioOut + numFrames, 0.0f);
         return;
     }
-
-    // Build tensors based on discovered I/O. Conservative layout:
-    //   midi:  [1, numFrames, 88] or [numFrames, 88]
-    //   state: rt.hiddenShape
-    //   audio: [1, numFrames] or [numFrames]
 
     try
     {
@@ -605,7 +582,7 @@ void InferenceEngine::runOrtGraph (HeadRuntime& rt, const float* midiPlane, floa
             if (! rt.stateInputName.empty() && name == rt.stateInputName)
             {
                 inputs.push_back (Ort::Value::CreateTensor<float> (
-                    memoryInfo_,
+                    *memoryInfo_,
                     rt.hiddenState.data(),
                     rt.hiddenState.size(),
                     rt.hiddenShape.data(),
@@ -618,9 +595,13 @@ void InferenceEngine::runOrtGraph (HeadRuntime& rt, const float* midiPlane, floa
                 if (midiPlane != nullptr)
                     std::memcpy (rt.midiScratch.data(), midiPlane, elems * sizeof (float));
 
-                std::vector<int64_t> shape = { 1, static_cast<int64_t> (numFrames), static_cast<int64_t> (midiKeys_) };
+                std::vector<int64_t> shape = {
+                    1,
+                    static_cast<int64_t> (numFrames),
+                    static_cast<int64_t> (midiKeys_)
+                };
                 inputs.push_back (Ort::Value::CreateTensor<float> (
-                    memoryInfo_,
+                    *memoryInfo_,
                     rt.midiScratch.data(),
                     rt.midiScratch.size(),
                     shape.data(),
@@ -628,11 +609,10 @@ void InferenceEngine::runOrtGraph (HeadRuntime& rt, const float* midiPlane, floa
             }
             else
             {
-                // Unknown extra input — feed zeros with rank-1 size 1
                 static float zero = 0.0f;
                 std::vector<int64_t> shape = { 1 };
                 inputs.push_back (Ort::Value::CreateTensor<float> (
-                    memoryInfo_, &zero, 1, shape.data(), shape.size()));
+                    *memoryInfo_, &zero, 1, shape.data(), shape.size()));
             }
         }
 
@@ -673,7 +653,7 @@ void InferenceEngine::runOrtGraph (HeadRuntime& rt, const float* midiPlane, floa
             std::fill (audioOut, audioOut + numFrames, 0.0f);
     }
 }
-#endif // NEPI_ORT_ENABLED
+#endif
 
 bool InferenceEngine::loadHeadSync (int year)
 {
@@ -723,7 +703,6 @@ void InferenceEngine::backgroundLoadMain (int year)
 
     if (rt && ! shutdown_.load())
     {
-        // Atomic swap — audio thread picks this up on next process()
         std::atomic_store (&activeHead_, rt);
         activeYear_ = year;
     }
@@ -743,7 +722,6 @@ bool InferenceEngine::requestHeadAsync (int year)
 
     if (loadThread_.joinable())
     {
-        // If already loading same year, ignore; else wait for previous job
         if (loading_.load() && pendingYear_.load() == year)
             return true;
         loadThread_.join();
@@ -774,6 +752,5 @@ void InferenceEngine::process (const float* midiPlane, float* audioOut, int numF
     }
 #endif
 
-    // Placeholder / no-ORT path: keep API warm, output silence, preserve "state" length
     std::fill (audioOut, audioOut + numFrames, 0.0f);
 }
