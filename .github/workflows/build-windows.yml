@@ -9,7 +9,6 @@ permissions:
   contents: write
 
 env:
-  # Match headers/libs to the ORT version often already present on windows-latest processes
   ORT_VERSION: "1.17.1"
 
 jobs:
@@ -35,48 +34,17 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Version: $v"
 
-      - name: Collect Multi-Head weights and runtime dependencies
+      - name: Fetch weights, ORT, VC++ redistributable
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path models, deps | Out-Null
-
-          $years = @("2004","2006","2008","2009","2011","2013","2014","2015","2017","2018")
-          foreach ($y in $years) {
-            $name = "PianoSSM_XL_MH_${y}_44100.onnx"
-            $path = Join-Path models $name
-            if (-not (Test-Path $path)) {
-              $bytes = [System.Text.Encoding]::ASCII.GetBytes("NEPI_PLACEHOLDER_ONNX_HEAD_$y")
-              [System.IO.File]::WriteAllBytes($path, $bytes)
-              Write-Host "Placeholder: $path"
+          & .\scripts\fetch_weights_and_deps.ps1 -OrtVersion "${{ env.ORT_VERSION }}"
+          if (-not $env:ORT_ROOT) {
+            $ortExtract = "deps/onnxruntime-win-x64-${{ env.ORT_VERSION }}"
+            if (Test-Path $ortExtract) {
+              echo "ORT_ROOT=$((Resolve-Path $ortExtract).Path)" >> $env:GITHUB_ENV
             }
           }
-
-          $ortVersion = "${{ env.ORT_VERSION }}"
-          $ortUrl = "https://github.com/microsoft/onnxruntime/releases/download/v$ortVersion/onnxruntime-win-x64-$ortVersion.zip"
-          $ortZip = "deps/onnxruntime-win-x64-$ortVersion.zip"
-          $ortExtract = "deps/onnxruntime-win-x64-$ortVersion"
-
-          if (Test-Path $ortExtract) { Remove-Item $ortExtract -Recurse -Force }
-          if (Test-Path $ortZip) { Remove-Item $ortZip -Force }
-
-          Write-Host "Downloading ONNX Runtime $ortVersion..."
-          Invoke-WebRequest -Uri $ortUrl -OutFile $ortZip -UseBasicParsing
-          Expand-Archive -Path $ortZip -DestinationPath deps -Force
-
-          if (-not (Test-Path "$ortExtract/include/onnxruntime_cxx_api.h")) {
-            throw "ONNX Runtime extract failed"
-          }
-          if (-not (Test-Path "$ortExtract/lib/onnxruntime.dll")) {
-            throw "onnxruntime.dll missing"
-          }
-
-          Select-String -Path "$ortExtract/include/onnxruntime_c_api.h" -Pattern "ORT_API_VERSION" | Select-Object -First 8
-          Get-Item "$ortExtract/lib/onnxruntime.dll" | Format-List FullName, Length
-
-          $ortRoot = (Resolve-Path $ortExtract).Path
-          echo "ORT_ROOT=$ortRoot" >> $env:GITHUB_ENV
-          Write-Host "ONNX Runtime ready: $ortRoot"
 
       - name: Setup MSVC developer command environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -161,6 +129,9 @@ jobs:
             Copy-Item "$env:ORT_ROOT\lib\onnxruntime.dll" "$dist/bin/onnxruntime.dll" -Force
             Copy-Item "$env:ORT_ROOT\lib\onnxruntime.dll" "$dist/runtime/onnxruntime.dll" -Force
           }
+          if (Test-Path "runtime_payload\onnxruntime.dll") {
+            Copy-Item "runtime_payload\onnxruntime.dll" "$dist/runtime/onnxruntime.dll" -Force
+          }
           if ($vst3dir) { Copy-Item $vst3dir.FullName "$dist/vst3/nepi.vst3" -Recurse -Force }
           Copy-Item models\* "$dist/models" -Recurse -Force -ErrorAction SilentlyContinue
 
@@ -212,15 +183,21 @@ jobs:
           if (-not $iscc) { throw "ISCC.exe not found" }
           echo "ISCC=$iscc" >> $env:GITHUB_ENV
 
-      - name: Build installer
+      - name: Build installer (setup.iss)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          if (-not (Test-Path installer/nepi_installer.iss)) { throw "installer/nepi_installer.iss missing" }
+          if (-not (Test-Path installer/setup.iss)) { throw "installer/setup.iss missing" }
           New-Item -ItemType Directory -Force -Path installer/Output | Out-Null
           $distFull = (Resolve-Path dist).Path
+          $repoRoot = (Resolve-Path .).Path
           $ver = "${{ steps.ver.outputs.version }}"
-          & $env:ISCC "/DMyAppVersion=$ver" "/DDistDir=$distFull" "/Oinstaller\Output" "installer\nepi_installer.iss"
+          & $env:ISCC `
+            "/DMyAppVersion=$ver" `
+            "/DDistDir=$distFull" `
+            "/DRepoRoot=$repoRoot" `
+            "/Oinstaller\Output" `
+            "installer\setup.iss"
           $setup = Get-ChildItem installer/Output -Filter *.exe | Select-Object -First 1
           if (-not $setup) { throw "Installer not produced" }
           Write-Host "Installer: $($setup.FullName)"
