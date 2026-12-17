@@ -65,17 +65,35 @@ if(WIN32 AND NEPI_DOWNLOAD_ONNXRUNTIME AND ONNXRUNTIME_ROOT STREQUAL "")
 endif()
 
 set(NEPI_HAS_ONNXRUNTIME OFF)
+set(ONNXRUNTIME_DLL "")
 if(ONNXRUNTIME_ROOT AND EXISTS "${ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h")
     find_library(ONNXRUNTIME_LIB NAMES onnxruntime PATHS "${ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH)
     if(ONNXRUNTIME_LIB)
         set(NEPI_HAS_ONNXRUNTIME ON)
         set(ONNXRUNTIME_INCLUDE_DIR "${ONNXRUNTIME_ROOT}/include")
+        if(EXISTS "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
+            set(ONNXRUNTIME_DLL "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
+        endif()
         message(STATUS "ONNX Runtime: ${ONNXRUNTIME_ROOT}")
+        message(STATUS "ONNX Runtime lib: ${ONNXRUNTIME_LIB}")
+        message(STATUS "ONNX Runtime dll: ${ONNXRUNTIME_DLL}")
     endif()
 endif()
 if(NOT NEPI_HAS_ONNXRUNTIME)
     message(WARNING "ONNX Runtime not found — building without ORT link")
 endif()
+
+# Helper: copy matching ORT DLL next to a target binary (avoids loading system 1.17.x)
+function(nepi_copy_ort_dll target_name)
+    if(NEPI_HAS_ONNXRUNTIME AND ONNXRUNTIME_DLL AND TARGET ${target_name})
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${ONNXRUNTIME_DLL}"
+                "$<TARGET_FILE_DIR:${target_name}>/onnxruntime.dll"
+            COMMENT "Copy onnxruntime.dll beside ${target_name}"
+        )
+    endif()
+endfunction()
 
 juce_add_plugin(nepi
     COMPANY_NAME "nepi"
@@ -106,6 +124,7 @@ target_sources(nepi PRIVATE
     src/PianoSSMEngine.h
     src/InferenceEngine.cpp
     src/InferenceEngine.h
+    src/LockFreeRingBuffer.h
 )
 
 target_compile_definitions(nepi
@@ -119,13 +138,13 @@ target_compile_definitions(nepi
 
 target_include_directories(nepi PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
+# LTO disabled: ORT + /GL has caused linker access violations on windows-latest
 target_link_libraries(nepi
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_dsp
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
 
@@ -133,16 +152,14 @@ if(NEPI_HAS_ONNXRUNTIME)
     target_include_directories(nepi PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
     target_link_libraries(nepi PRIVATE "${ONNXRUNTIME_LIB}")
     target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=1)
-    if(WIN32 AND EXISTS "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
-        add_custom_command(TARGET nepi POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll"
-                "$<TARGET_FILE_DIR:nepi>"
-        )
-    endif()
 else()
     target_compile_definitions(nepi PRIVATE NEPI_HAS_ONNXRUNTIME=0)
 endif()
+
+# Copy DLL next to each shipped binary format (Standalone / VST3)
+nepi_copy_ort_dll(nepi_Standalone)
+nepi_copy_ort_dll(nepi_VST3)
+nepi_copy_ort_dll(nepi)
 
 if(NEPI_BUILD_SMOKE_TEST)
     add_executable(PianoSSM_SmokeTest
@@ -159,13 +176,7 @@ if(NEPI_BUILD_SMOKE_TEST)
         target_include_directories(PianoSSM_SmokeTest PRIVATE "${ONNXRUNTIME_INCLUDE_DIR}")
         target_link_libraries(PianoSSM_SmokeTest PRIVATE "${ONNXRUNTIME_LIB}")
         target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_HAS_ONNXRUNTIME=1)
-        if(WIN32 AND EXISTS "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll")
-            add_custom_command(TARGET PianoSSM_SmokeTest POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${ONNXRUNTIME_ROOT}/lib/onnxruntime.dll"
-                    "$<TARGET_FILE_DIR:PianoSSM_SmokeTest>"
-            )
-        endif()
+        nepi_copy_ort_dll(PianoSSM_SmokeTest)
     else()
         target_compile_definitions(PianoSSM_SmokeTest PRIVATE NEPI_HAS_ONNXRUNTIME=0)
     endif()
